@@ -1,0 +1,334 @@
+'use strict';
+const path = require('path');
+const express = require('express');
+const { MongoClient } = require('mongodb');
+const { loadEnv, samarkanUri } = require('./loadEnv');
+const envInfo = loadEnv(); // harus dipanggil sebelum membaca process.env
+const svc = require('./draftService');
+
+const { AppError } = svc;
+const URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
+const DB_NAME = process.env.DB_NAME || 'draft_pick';
+const PORT = parseInt(process.env.PORT, 10) || 3000;
+
+const h = (fn) => (req, res, next) => fn(req, res, next).catch(next);
+const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const angka = (v, def, min, max) => Math.min(max, Math.max(min, parseInt(v, 10) || def));
+const tanggal = (s, akhir) => (/^\d{4}-\d{2}-\d{2}$/.test(s || '') ? new Date(s + (akhir ? 'T23:59:59.999+07:00' : 'T00:00:00+07:00')) : null);
+
+// Konfigurasi CRUD data master (F1, F2)
+const MASTER = {
+  hero: { prefix: 'H', lebar: 3, field: ['nama_hero', 'harga_bp', 'aktif'], anak: [['draft_action', 'id_hero'], ['player_hero_stat', 'id_hero']] },
+  role: { prefix: 'R', lebar: 2, field: ['nama_role'], anak: [['hero_role', 'id_role']] },
+  server: { prefix: 'S', lebar: 2, field: ['nama_server'], anak: [['player', 'id_server']] },
+  hero_skin: { prefix: 'SK', lebar: 4, field: ['id_hero', 'nama_skin', 'tier', 'harga_diamond'], anak: [['punya_skin', 'id_skin'], ['draft_action', 'id_skin']] },
+};
+const ANGKA = ['harga_bp', 'harga_diamond'];
+
+function ambilField(cfg, body) {
+  const out = {};
+  cfg.field.forEach((f) => {
+    if (body[f] === undefined) return;
+    if (ANGKA.includes(f)) out[f] = Number(body[f]);
+    else if (f === 'aktif') out[f] = body[f] === true || body[f] === 'true';
+    else out[f] = typeof body[f] === 'string' ? body[f].trim() : body[f];
+  });
+  return out;
+}
+
+async function main() {
+  const client = new MongoClient(URI);
+  await client.connect();
+  const db = client.db(DB_NAME);
+  svc.init(db);
+  const c = (n) => db.collection(n);
+
+  const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((x) => x.name);
+  if (!names.includes('draft_format') || !names.includes('v_draft_board')) {
+    console.error('Database "' + DB_NAME + '" belum diisi. Jalankan dulu: npm run seed');
+    process.exit(1);
+  }
+
+  const app = express();
+  app.use(express.json());
+  app.use(express.static(path.join(__dirname, '..', 'public')));
+
+  // ---------------- Data referensi ----------------
+  app.get('/api/formats', h(async (req, res) => {
+    const filter = req.query.semua ? {} : { aktif: true };
+    res.json(await c('draft_format').find(filter).sort({ _id: 1 }).toArray());
+  }));
+  app.get('/api/roles', h(async (req, res) => res.json(await c('role').find().sort({ _id: 1 }).toArray())));
+  app.get('/api/servers', h(async (req, res) => res.json(await c('server').find().sort({ _id: 1 }).toArray())));
+  app.get('/api/lanes', (req, res) => res.json(svc.LANES));
+
+  // F8: cari dan filter hero berdasarkan nama dan role
+  app.get('/api/heroes', h(async (req, res) => {
+    const filter = req.query.semua ? {} : { aktif: true };
+    if (req.query.q) filter.nama_hero = { $regex: esc(req.query.q), $options: 'i' };
+    if (req.query.role) {
+      const ids = await c('hero_role').distinct('id_hero', { id_role: req.query.role });
+      filter._id = { $in: ids };
+    }
+    const data = await c('hero').aggregate([
+      { $match: filter },
+      { $lookup: { from: 'hero_role', localField: '_id', foreignField: 'id_hero', as: 'hr' } },
+      { $lookup: { from: 'role', localField: 'hr.id_role', foreignField: '_id', as: 'rl' } },
+      { $sort: { nama_hero: 1 } },
+    ]).toArray();
+    res.json(data.map((x) => {
+      const roles = x.hr.map((r) => ({ id_role: r.id_role, jenis_role: r.jenis_role, nama_role: (x.rl.find((l) => l._id === r.id_role) || {}).nama_role }))
+        .sort((a, b) => (a.jenis_role === 'Utama' ? -1 : 1) - (b.jenis_role === 'Utama' ? -1 : 1));
+      return { _id: x._id, nama_hero: x.nama_hero, harga_bp: x.harga_bp, aktif: x.aktif, roles };
+    }));
+  }));
+
+  // ---------------- Admin: CRUD data master ----------------
+  app.get('/api/master/hero_skin', h(async (req, res) => {
+    const f = req.query.id_hero ? { id_hero: req.query.id_hero } : {};
+    res.json(await c('hero_skin').aggregate([
+      { $match: f },
+      { $lookup: { from: 'hero', localField: 'id_hero', foreignField: '_id', as: 'h' } },
+      { $addFields: { nama_hero: { $first: '$h.nama_hero' } } }, { $project: { h: 0 } },
+      { $sort: { nama_hero: 1, nama_skin: 1 } },
+    ]).toArray());
+  }));
+
+  app.post('/api/master/:koleksi', h(async (req, res) => {
+    const cfg = MASTER[req.params.koleksi];
+    if (!cfg) throw new AppError(404, 'Koleksi tidak dikenal.');
+    const doc = Object.assign({ _id: await svc.idBerikut(req.params.koleksi, cfg.prefix, cfg.lebar) }, ambilField(cfg, req.body));
+    if (req.params.koleksi === 'hero' && doc.aktif === undefined) doc.aktif = true;
+    await c(req.params.koleksi).insertOne(doc);
+    if (req.params.koleksi === 'hero' && req.body.utama) await setRoleHero(doc._id, req.body.utama, req.body.sekunder);
+    res.status(201).json(doc);
+  }));
+
+  app.put('/api/master/:koleksi/:id', h(async (req, res) => {
+    const cfg = MASTER[req.params.koleksi];
+    if (!cfg) throw new AppError(404, 'Koleksi tidak dikenal.');
+    const set = ambilField(cfg, req.body);
+    const r = Object.keys(set).length
+      ? await c(req.params.koleksi).findOneAndUpdate({ _id: req.params.id }, { $set: set }, { returnDocument: 'after' })
+      : await c(req.params.koleksi).findOne({ _id: req.params.id });
+    if (!r) throw new AppError(404, 'Data tidak ditemukan.');
+    if (req.params.koleksi === 'hero' && req.body.utama) await setRoleHero(req.params.id, req.body.utama, req.body.sekunder);
+    res.json(r);
+  }));
+
+  app.delete('/api/master/:koleksi/:id', h(async (req, res) => {
+    const nama = req.params.koleksi, id = req.params.id, cfg = MASTER[nama];
+    if (!cfg) throw new AppError(404, 'Koleksi tidak dikenal.');
+    // Pengganti FOREIGN KEY: periksa dulu apakah masih direferensikan.
+    for (const [koleksi, field] of cfg.anak) {
+      if (await c(koleksi).countDocuments({ [field]: id }, { limit: 1 })) {
+        if (nama === 'hero') {
+          await c('hero').updateOne({ _id: id }, { $set: { aktif: false } });
+          return res.json({ dinonaktifkan: true, pesan: 'Hero sudah dipakai di draft atau statistik, jadi dinonaktifkan (tidak dihapus).' });
+        }
+        throw new AppError(409, 'Tidak bisa dihapus: masih dipakai di koleksi ' + koleksi + '.');
+      }
+    }
+    if (nama === 'hero') {
+      const skinIds = (await c('hero_skin').find({ id_hero: id }).toArray()).map((s) => s._id);
+      if (skinIds.length && await c('punya_skin').countDocuments({ id_skin: { $in: skinIds } }, { limit: 1 })) {
+        await c('hero').updateOne({ _id: id }, { $set: { aktif: false } });
+        return res.json({ dinonaktifkan: true, pesan: 'Skin hero ini dimiliki pemain, jadi hero dinonaktifkan (tidak dihapus).' });
+      }
+      await c('hero_skin').deleteMany({ id_hero: id });
+      await c('hero_role').deleteMany({ id_hero: id });
+    }
+    const r = await c(nama).deleteOne({ _id: id });
+    if (!r.deletedCount) throw new AppError(404, 'Data tidak ditemukan.');
+    res.json({ dihapus: true });
+  }));
+
+  // F2: atur role Utama dan Sekunder hero
+  async function setRoleHero(idHero, utama, sekunder) {
+    const ids = [utama, sekunder].filter(Boolean);
+    if (sekunder && sekunder === utama) throw new AppError(400, 'Role sekunder harus berbeda dari role utama.');
+    if (await c('role').countDocuments({ _id: { $in: ids } }) !== ids.length) throw new AppError(400, 'Role tidak ditemukan.');
+    const dasar = parseInt((await svc.idBerikut('hero_role', 'HR', 4)).slice(2), 10);
+    const ops = [{ deleteMany: { filter: { id_hero: idHero } } }];
+    ids.forEach((r, i) => ops.push({ insertOne: { document: { _id: 'HR' + String(dasar + i).padStart(4, '0'), id_hero: idHero, id_role: r, jenis_role: i === 0 ? 'Utama' : 'Sekunder' } } }));
+    await c('hero_role').bulkWrite(ops);
+  }
+  app.put('/api/heroes/:id/roles', h(async (req, res) => {
+    if (!req.body.utama) throw new AppError(400, 'Role utama wajib dipilih.');
+    if (!await c('hero').countDocuments({ _id: req.params.id })) throw new AppError(404, 'Hero tidak ditemukan.');
+    await setRoleHero(req.params.id, req.body.utama, req.body.sekunder);
+    res.json({ ok: true });
+  }));
+
+  // ---------------- Pemain ----------------
+  app.get('/api/players', h(async (req, res) => {
+    res.json(await c('player').aggregate([
+      { $lookup: { from: 'server', localField: 'id_server', foreignField: '_id', as: 's' } },
+      { $addFields: { nama_server: { $first: '$s.nama_server' } } }, { $project: { s: 0 } },
+      { $sort: { nickname: 1 } },
+    ]).toArray());
+  }));
+
+  // F10: profil pemain
+  app.get('/api/players/:id', h(async (req, res) => {
+    const p = (await c('player').aggregate([
+      { $match: { _id: req.params.id } },
+      { $lookup: { from: 'server', localField: 'id_server', foreignField: '_id', as: 's' } },
+      { $addFields: { nama_server: { $first: '$s.nama_server' } } }, { $project: { s: 0 } },
+    ]).toArray())[0];
+    if (!p) throw new AppError(404, 'Pemain tidak ditemukan.');
+    const skin = await c('punya_skin').aggregate([
+      { $match: { id_player: p._id } },
+      { $lookup: { from: 'hero_skin', localField: 'id_skin', foreignField: '_id', as: 'k' } }, { $unwind: '$k' },
+      { $lookup: { from: 'hero', localField: 'k.id_hero', foreignField: '_id', as: 'h' } },
+      { $project: { _id: 0, id_skin: '$k._id', nama_skin: '$k.nama_skin', tier: '$k.tier', hero: { $first: '$h.nama_hero' } } },
+      { $sort: { hero: 1 } },
+    ]).toArray();
+    const stat = await c('player_hero_stat').aggregate([
+      { $match: { id_player: p._id } },
+      { $lookup: { from: 'hero', localField: 'id_hero', foreignField: '_id', as: 'h' } },
+      { $addFields: { hero: { $first: '$h.nama_hero' }, win_rate: { $round: [{ $multiply: [{ $divide: ['$total_menang', '$total_match_hero'] }, 100] }, 1] } } },
+      { $project: { h: 0 } }, { $sort: { mmr_hero: -1 } },
+    ]).toArray();
+    res.json({ player: p, skin, stat });
+  }));
+
+  // F13: skin yang dimiliki pemain untuk satu hero
+  app.get('/api/players/:id/skins', h(async (req, res) => {
+    res.json(await c('punya_skin').aggregate([
+      { $match: { id_player: req.params.id } },
+      { $lookup: { from: 'hero_skin', localField: 'id_skin', foreignField: '_id', as: 'k' } }, { $unwind: '$k' },
+      { $match: req.query.id_hero ? { 'k.id_hero': req.query.id_hero } : {} },
+      { $project: { _id: '$k._id', nama_skin: '$k.nama_skin', tier: '$k.tier' } },
+    ]).toArray());
+  }));
+
+  // ---------------- Match dan draft ----------------
+  app.post('/api/matches', h(async (req, res) => res.status(201).json(await svc.buatMatch(req.body))));
+
+  // F9: daftar match (filter tanggal dan format, paginasi dengan $facet)
+  app.get('/api/matches', h(async (req, res) => {
+    const filter = {};
+    const dari = tanggal(req.query.dari), sampai = tanggal(req.query.sampai, true);
+    if (dari || sampai) filter.tanggal_match = Object.assign(dari ? { $gte: dari } : {}, sampai ? { $lte: sampai } : {});
+    if (req.query.id_format) filter.id_format = req.query.id_format;
+    if (req.query.status) filter.status = req.query.status;
+    const limit = angka(req.query.limit, 10, 1, 50), halaman = angka(req.query.halaman, 1, 1, 100000);
+    const [r] = await c('match').aggregate([
+      { $match: filter }, { $sort: { tanggal_match: -1 } },
+      {
+        $facet: {
+          data: [
+            { $skip: (halaman - 1) * limit }, { $limit: limit },
+            { $lookup: { from: 'draft_format', localField: 'id_format', foreignField: '_id', as: 'f' } },
+            { $lookup: { from: 'team', localField: '_id', foreignField: 'id_match', as: 't' } },
+            { $project: { id_format: 1, tanggal_match: 1, status: 1, pemenang: 1, durasi_draft_detik: 1, format: { $first: '$f.nama_format' }, tim: { $map: { input: '$t', as: 'x', in: { warna: '$$x.warna_aksi', nama: '$$x.nama_tim' } } } } },
+          ],
+          total: [{ $count: 'n' }],
+        },
+      },
+    ]).toArray();
+    res.json({ data: r.data, total: r.total.length ? r.total[0].n : 0, halaman, limit });
+  }));
+
+  // Detail match = view v_match_lengkap (embedding)
+  app.get('/api/matches/:id', h(async (req, res) => {
+    const m = await c('v_match_lengkap').findOne({ _id: req.params.id });
+    if (!m) throw new AppError(404, 'Match tidak ditemukan.');
+    const board = await c('v_draft_board').find({ id_match: req.params.id }).sort({ turn_number: 1 }).toArray();
+    res.json({ match: m, board });
+  }));
+
+  app.get('/api/matches/:id/state', h(async (req, res) => res.json(await svc.getState(req.params.id))));
+  app.post('/api/matches/:id/actions', h(async (req, res) => res.status(201).json(await svc.lakukanAksi(req.params.id, req.body))));
+  app.delete('/api/matches/:id/actions/last', h(async (req, res) => res.json(await svc.batalkanAksiTerakhir(req.params.id))));
+  app.post('/api/matches/:id/finish', h(async (req, res) => res.json(await svc.tutupMatch(req.params.id, req.body.pemenang || null))));
+
+  // ---------------- Statistik (aggregation pipeline) ----------------
+  app.get('/api/stats/ringkasan', h(async (req, res) => {
+    const [f] = await c('draft_action').aggregate([{
+      $facet: {
+        ban: [{ $match: { tipe_aksi: 'BAN', status: 'Selesai' } }, { $count: 'n' }],
+        pick: [{ $match: { tipe_aksi: 'PICK', status: 'Selesai' } }, { $count: 'n' }],
+        timeout: [{ $match: { status: 'Timeout' } }, { $count: 'n' }],
+        lane: [{ $match: { lane: { $exists: true } } }, { $group: { _id: '$lane', n: { $sum: 1 } } }, { $sort: { n: -1 } }],
+      },
+    }]).toArray();
+    const n = (a) => (a.length ? a[0].n : 0);
+    res.json({
+      total_match: await c('match').countDocuments({ status: 'Selesai' }),
+      total_ban: n(f.ban), total_pick: n(f.pick), total_timeout: n(f.timeout), per_lane: f.lane,
+    });
+  }));
+
+  app.get('/api/stats/hero', h(async (req, res) => {
+    const tipe = req.query.tipe === 'PICK' ? 'PICK' : 'BAN';
+    res.json(await c('draft_action').aggregate([
+      { $match: { tipe_aksi: tipe, id_hero: { $exists: true } } },
+      { $group: { _id: '$id_hero', total: { $sum: 1 } } },
+      { $lookup: { from: 'hero', localField: '_id', foreignField: '_id', as: 'h' } }, { $unwind: '$h' },
+      { $project: { _id: 1, hero: '$h.nama_hero', total: 1 } },
+      { $sort: { total: -1, hero: 1 } }, { $limit: angka(req.query.limit, 10, 1, 50) },
+    ]).toArray());
+  }));
+
+  app.get('/api/stats/winrate', h(async (req, res) => {
+    const min = angka(req.query.min, 10, 0, 100000);
+    res.json(await c('v_hero_stats').find({ total_match: { $gte: Math.max(1, min) } }, { projection: { nama_hero: 1, total_match: 1, total_menang: 1, win_rate: 1, avg_mmr: 1, total_ban: 1, total_pick: 1 } })
+      .sort({ win_rate: -1 }).limit(angka(req.query.limit, 15, 1, 100)).toArray());
+  }));
+
+  app.get('/api/stats/bulanan', h(async (req, res) => {
+    res.json(await c('match').aggregate([
+      { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$tanggal_match', timezone: 'Asia/Jakarta' } }, jumlah: { $sum: 1 } } },
+      { $sort: { _id: 1 } },
+    ]).toArray());
+  }));
+
+  app.get('/api/stats/durasi', h(async (req, res) => {
+    res.json(await c('draft_action').aggregate([
+      { $match: { status: 'Selesai' } },
+      { $lookup: { from: 'match', localField: 'id_match', foreignField: '_id', as: 'm' } }, { $unwind: '$m' },
+      { $group: { _id: '$m.id_format', rata2: { $avg: '$durasi_detik' }, tercepat: { $min: '$durasi_detik' }, terlama: { $max: '$durasi_detik' } } },
+      { $lookup: { from: 'draft_format', localField: '_id', foreignField: '_id', as: 'f' } },
+      { $project: { _id: 1, format: { $first: '$f.nama_format' }, rata2: { $round: ['$rata2', 1] }, tercepat: 1, terlama: 1 } },
+      { $sort: { _id: 1 } },
+    ]).toArray());
+  }));
+
+  // ---------------- Galat ----------------
+  app.use('/api', (req, res) => res.status(404).json({ galat: 'Endpoint tidak ditemukan.' }));
+
+  const PESAN_UNIK = {
+    uq_match_hero: 'Hero ini sudah dipakai (ban atau pick) di match ini. Ditolak oleh unique index uq_match_hero.',
+    uq_match_turn: 'Nomor giliran ini sudah terisi. Ditolak oleh unique index uq_match_turn.',
+    uq_match_sisi: 'Match ini sudah punya tim untuk sisi tersebut. Ditolak oleh unique index uq_match_sisi.',
+    uq_hero_nama: 'Nama hero sudah ada.',
+    uq_role_nama: 'Nama role sudah ada.',
+    uq_server_nama: 'Nama server sudah ada.',
+  };
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    let status = err.status || 500, galat = err.message;
+    if (err.code === 11000) {
+      status = 409;
+      const idx = (String(err.message).match(/index: (\w+)/) || [])[1];
+      galat = PESAN_UNIK[idx] || 'Data ganda ditolak oleh unique index' + (idx ? ' ' + idx : '') + '.';
+    } else if (err.code === 121) {
+      status = 422;
+      galat = 'Ditolak oleh validator skema MongoDB: data tidak memenuhi aturan koleksi.';
+    } else if (!err.status) {
+      console.error(err);
+      galat = 'Terjadi galat pada server.';
+    }
+    res.status(status).json({ galat });
+  });
+
+  app.listen(PORT, () => {
+    console.log(envInfo.dimuat ? 'Konfigurasi dimuat dari .env' : '.env tidak ditemukan, memakai nilai bawaan');
+    console.log('MongoDB : ' + samarkanUri(URI) + ' (database: ' + DB_NAME + ')');
+    console.log('Aplikasi: http://localhost:' + PORT);
+  });
+}
+
+main().catch((e) => { console.error('Gagal memulai server:', e.message); process.exit(1); });

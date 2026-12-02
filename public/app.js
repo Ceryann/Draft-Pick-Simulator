@@ -1,0 +1,539 @@
+'use strict';
+/* Draft Pick Simulator - frontend (HTML + Bootstrap + JavaScript biasa). Semua data berasal dari API. */
+
+const app = document.getElementById('app');
+const $ = (s, el) => (el || document).querySelector(s);
+const $$ = (s, el) => [...(el || document).querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const warna = (s) => (s === 'BLUE' ? 'blue' : 'red');
+const fmtTgl = (d) => new Date(d).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtDurasi = (s) => (s == null ? '-' : Math.floor(s / 60) + 'm ' + (s % 60) + 'd');
+const PALET = ['#6366f1', '#0ea5e9', '#14b8a6', '#f59e0b', '#ec4899', '#8b5cf6', '#22c55e', '#f97316'];
+const warnaHero = (nama) => PALET[[...String(nama)].reduce((a, c) => a + c.charCodeAt(0), 0) % PALET.length];
+
+async function api(url, opt = {}) {
+  const r = await fetch(url, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opt, opt.body ? { body: JSON.stringify(opt.body) } : {}));
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.galat || 'Permintaan gagal (' + r.status + ')'); e.status = r.status; throw e; }
+  return data;
+}
+function toast(pesan, jenis = 'danger') {
+  const el = document.createElement('div');
+  el.className = 'toast align-items-center text-bg-' + jenis + ' border-0';
+  el.innerHTML = '<div class="d-flex"><div class="toast-body">' + esc(pesan) + '</div><button class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>';
+  $('#toasts').appendChild(el);
+  const t = new bootstrap.Toast(el, { delay: jenis === 'danger' ? 6000 : 3000 });
+  el.addEventListener('hidden.bs.toast', () => el.remove());
+  t.show();
+}
+const simpan = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* abaikan */ } };
+const baca = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+
+// Visual urutan langkah satu format
+function urutanHtml(urutan) {
+  let out = '<div class="urutan">', fase = null;
+  urutan.forEach((u) => {
+    const baru = fase !== null && u.fase !== fase;
+    fase = u.fase;
+    out += '<span class="chip ' + (u.sisi === 'BLUE' ? 'b' : 'r') + (u.tipe === 'BAN' ? ' ban' : '') + (baru ? ' sep' : '') + '" title="' + esc(u.turn + '. ' + u.fase + ' - ' + u.sisi) + '">' + (u.tipe === 'BAN' ? 'B' : 'P') + '</span>';
+  });
+  return out + '</div>';
+}
+const legendaUrutan = '<div class="small text-secondary mt-1"><span class="chip b d-inline-flex" style="width:14px;height:14px"></span> Blue &nbsp;<span class="chip r d-inline-flex" style="width:14px;height:14px"></span> Red &nbsp;· <b>B</b> (dicoret) = Ban, <b>P</b> = Pick</div>';
+
+// ===================== ROUTER =====================
+let bersihkan = null; // dipanggil saat pindah halaman (hentikan timer)
+const rute = [
+  [/^#\/?$/, beranda], [/^#\/setup$/, setup], [/^#\/draft\/([\w-]+)$/, draft],
+  [/^#\/ringkasan\/([\w-]+)$/, ringkasan], [/^#\/riwayat$/, riwayat], [/^#\/match\/([\w-]+)$/, detailMatch],
+  [/^#\/pemain$/, daftarPemain], [/^#\/pemain\/([\w-]+)$/, profilPemain], [/^#\/admin$/, admin],
+];
+async function navigasi() {
+  if (bersihkan) { bersihkan(); bersihkan = null; }
+  const hash = location.hash || '#/';
+  const nav = hash.split('/')[1] || 'beranda';
+  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === (nav === 'draft' || nav === 'ringkasan' ? 'setup' : nav === 'match' ? 'riwayat' : nav || 'beranda')));
+  for (const [re, fn] of rute) {
+    const m = hash.match(re);
+    if (m) {
+      app.innerHTML = '<div class="text-center text-secondary py-5"><div class="spinner-border"></div></div>';
+      try { await fn(...m.slice(1)); } catch (e) { app.innerHTML = '<div class="alert alert-danger">' + esc(e.message) + '</div><a class="btn btn-outline-secondary" href="#/">Kembali</a>'; }
+      return;
+    }
+  }
+  app.innerHTML = '<div class="alert alert-warning">Halaman tidak ditemukan.</div>';
+}
+window.addEventListener('hashchange', navigasi);
+window.addEventListener('load', navigasi);
+
+// ===================== 1. BERANDA =====================
+async function beranda() {
+  const [r, ring] = await Promise.all([api('/api/matches?limit=5'), api('/api/stats/ringkasan')]);
+  const berlangsung = r.data.filter((m) => m.status === 'Berlangsung');
+  app.innerHTML = `
+    <div class="row g-4 align-items-center mb-4">
+      <div class="col-lg-7">
+        <h1 class="display-6 fw-bold">Simulasi draft Mobile Legends, tersimpan di MongoDB.</h1>
+        <p class="text-secondary">Pilih format pertandingan (Ranked Legend, Ranked Mythic, Tournament, dan lainnya), jalankan ban dan pick bergiliran, lalu lihat statistik dari semua draft yang pernah kamu catat.</p>
+        <a class="btn btn-info btn-lg" href="#/setup">Draft Baru</a>
+        <a class="btn btn-outline-secondary btn-lg ms-2" href="#/riwayat">Riwayat</a>
+      </div>
+      <div class="col-lg-5"><div class="row g-2 text-center">
+        ${[['Match selesai', ring.total_match], ['Total ban', ring.total_ban], ['Total pick', ring.total_pick], ['Timeout', ring.total_timeout]]
+          .map(([l, v]) => `<div class="col-6"><div class="card"><div class="card-body py-3"><div class="stat-angka">${v}</div><div class="small text-secondary">${l}</div></div></div></div>`).join('')}
+      </div></div>
+    </div>
+    ${berlangsung.length ? `<div class="alert alert-warning"><b>Ada draft yang belum selesai.</b> ${berlangsung.map((m) => `<a class="alert-link ms-2" href="#/draft/${esc(m._id)}">${esc(m.format)}: ${esc(m.tim.map((t) => t.nama).join(' vs '))}</a>`).join('')}</div>` : ''}
+    <h5>Match terbaru</h5>
+    ${tabelMatch(r.data)}`;
+}
+
+function tabelMatch(data) {
+  if (!data.length) return '<div class="text-secondary">Belum ada match.</div>';
+  return `<div class="table-responsive"><table class="table table-hover align-middle tabel-rapat"><thead><tr><th>Tanggal</th><th>Format</th><th>Blue</th><th>Red</th><th>Status</th><th></th></tr></thead><tbody>
+    ${data.map((m) => {
+      const t = (w) => (m.tim.find((x) => x.warna === w) || {}).nama || '-';
+      const menang = (w) => (m.pemenang === w ? ' <span class="badge text-bg-success">Menang</span>' : '');
+      return `<tr><td>${fmtTgl(m.tanggal_match)}</td><td>${esc(m.format)}</td>
+        <td class="sisi-blue">${esc(t('BLUE'))}${menang('BLUE')}</td><td class="sisi-red">${esc(t('RED'))}${menang('RED')}</td>
+        <td>${m.status === 'Selesai' ? '<span class="badge text-bg-secondary">Selesai</span>' : '<span class="badge text-bg-warning">Berlangsung</span>'}</td>
+        <td class="text-end"><a class="btn btn-sm btn-outline-info" href="#/${m.status === 'Selesai' ? 'match' : 'draft'}/${esc(m._id)}">${m.status === 'Selesai' ? 'Detail' : 'Lanjutkan'}</a></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+
+// ===================== 2. SETUP MATCH (pilih format dulu) =====================
+async function setup() {
+  const [formats, players] = await Promise.all([api('/api/formats'), api('/api/players')]);
+  let idFormat = null;
+  const opsi = (sel) => '<option value="">- pilih pemain -</option>' + players.map((p) => `<option value="${esc(p._id)}"${sel === p._id ? ' selected' : ''}>${esc(p.nickname)} (${esc(p.rank)}, ${esc(p.lane_utama)})</option>`).join('');
+  const kolomSisi = (sisi, awal) => `
+    <div class="col-md-6"><div class="papan bg-sisi-${warna(sisi)}">
+      <h6 class="sisi-${warna(sisi)}">${sisi === 'BLUE' ? 'Blue Side' : 'Red Side'}</h6>
+      <input class="form-control mb-2" id="nama-${sisi}" maxlength="40" placeholder="Nama tim ${sisi === 'BLUE' ? 'Blue' : 'Red'}" value="${sisi === 'BLUE' ? 'Tim Blue' : 'Tim Red'}">
+      ${[0, 1, 2, 3, 4].map((i) => `<select class="form-select form-select-sm mb-1 pemain-${sisi}">${opsi(players[awal + i] && players[awal + i]._id)}</select>`).join('')}
+    </div></div>`;
+
+  app.innerHTML = `
+    <h2 class="h4">Draft Baru</h2>
+    <p class="text-secondary">Langkah 1: pilih format pertandingan. Urutan ban dan pick mengikuti format yang dipilih.</p>
+    <div class="row g-3 mb-4" id="format-list">
+      ${formats.map((f) => `
+        <div class="col-md-6 col-xl-3"><div class="card format-card h-100" data-id="${esc(f._id)}"><div class="card-body">
+          <div class="d-flex justify-content-between"><h6 class="mb-1">${esc(f.nama_format)}</h6><span class="badge text-bg-secondary">${esc(f.kategori)}</span></div>
+          <p class="small text-secondary">${esc(f.deskripsi || '')}</p>
+          <div class="small mb-2">${f.total_ban} ban · ${f.total_pick} pick · ${f.durasi_giliran_detik} dtk/giliran</div>
+          ${urutanHtml(f.urutan)}
+        </div></div></div>`).join('')}
+    </div>
+    ${legendaUrutan}
+    <div id="langkah2" class="mt-4 d-none">
+      <p class="text-secondary">Langkah 2: beri nama tim dan pilih lima pemain tiap sisi.</p>
+      <div class="row g-3 mb-3">${kolomSisi('BLUE', 0)}${kolomSisi('RED', 5)}</div>
+      <button class="btn btn-info" id="mulai">Mulai Draft</button>
+    </div>`;
+
+  $$('.format-card').forEach((k) => k.addEventListener('click', () => {
+    idFormat = k.dataset.id;
+    $$('.format-card').forEach((x) => x.classList.toggle('aktif', x === k));
+    $('#langkah2').classList.remove('d-none');
+    $('#langkah2').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }));
+
+  $('#mulai').addEventListener('click', async () => {
+    const roster = { BLUE: $$('.pemain-BLUE').map((s) => s.value), RED: $$('.pemain-RED').map((s) => s.value) };
+    const semua = roster.BLUE.concat(roster.RED);
+    if (semua.some((x) => !x)) return toast('Pilih lima pemain untuk setiap sisi.');
+    if (new Set(semua).size !== semua.length) return toast('Satu pemain tidak boleh dipakai dua kali.');
+    try {
+      $('#mulai').disabled = true;
+      const st = await api('/api/matches', { method: 'POST', body: { id_format: idFormat, nama_biru: $('#nama-BLUE').value, nama_merah: $('#nama-RED').value } });
+      simpan('roster-' + st.match._id, roster);
+      location.hash = '#/draft/' + st.match._id;
+    } catch (e) { $('#mulai').disabled = false; toast(e.message); }
+  });
+}
+
+// ===================== 3. GILIRAN DRAFT =====================
+async function draft(id) {
+  let st = await api('/api/matches/' + id + '/state');
+  if (st.match.status === 'Selesai') { location.hash = '#/match/' + id; return; }
+  const [heroes, roles, players, lanes] = await Promise.all([api('/api/heroes'), api('/api/roles'), api('/api/players'), api('/api/lanes')]);
+  const roster = baca('roster-' + id);
+  let dipilih = null, filterRole = '', cari = '', timer = null, mulaiGiliran = Date.now(), turnTimer = null, kirim = false;
+  bersihkan = () => clearInterval(timer);
+
+  function render() {
+    const l = st.langkah_berikut, f = st.format, kolomMax = f.urutan.length;
+    if (!l) { clearInterval(timer); return renderSelesai(); }
+    const sisi = l.sisi, tim = st.teams[sisi].nama_tim, pick = l.tipe === 'PICK';
+    const pemainSisi = players.filter((p) => !roster || roster[sisi].includes(p._id));
+    const sudahPick = new Set(st.aksi.filter((a) => a.tipe_aksi === 'PICK' && a.id_player).map((a) => a.id_player));
+    const laneDipakai = new Set(st.aksi.filter((a) => a.tipe_aksi === 'PICK' && a.sisi === sisi && a.lane).map((a) => a.lane));
+    const terpakai = new Set(st.terpakai);
+
+    app.innerHTML = `
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+        <div><span class="badge text-bg-info">${esc(f.nama_format)}</span> <span class="text-secondary small">Langkah ${l.turn} dari ${kolomMax} · fase ${esc(l.fase)}</span></div>
+        <div class="progress flex-grow-1" style="max-width:320px;height:8px"><div class="progress-bar" style="width:${(st.aksi.length / kolomMax) * 100}%"></div></div>
+      </div>
+      <div class="banner-giliran ${warna(sisi)} p-3 mb-3 d-flex justify-content-between align-items-center">
+        <div><div class="small text-secondary">Giliran</div>
+          <div class="h4 mb-0 sisi-${warna(sisi)}">${esc(tim)} <span class="small">(${sisi})</span></div>
+          <div class="fw-semibold">${pick ? 'PICK hero' : 'BAN hero'}</div></div>
+        <div class="text-end"><div class="timer" id="timer">${f.durasi_giliran_detik}</div><div class="small text-secondary">detik</div></div>
+      </div>
+      <div class="row g-3">
+        <div class="col-lg-8">
+          <div class="d-flex gap-2 mb-2">
+            <input id="cari" class="form-control" placeholder="Cari hero..." value="${esc(cari)}">
+            <select id="filter-role" class="form-select" style="max-width:160px"><option value="">Semua role</option>${roles.map((r) => `<option value="${esc(r._id)}"${filterRole === r._id ? ' selected' : ''}>${esc(r.nama_role)}</option>`).join('')}</select>
+          </div>
+          <div class="hero-grid" id="grid"></div>
+        </div>
+        <div class="col-lg-4">
+          <div class="card mb-3"><div class="card-body">
+            <div class="small text-secondary">Hero dipilih</div>
+            <div class="h5" id="pilihan">${dipilih ? esc(heroes.find((h) => h._id === dipilih).nama_hero) : '-'}</div>
+            ${pick ? `
+              <label class="form-label small mb-1">Pemain</label>
+              <select id="sel-pemain" class="form-select form-select-sm mb-2"><option value="">- pilih pemain -</option>
+                ${pemainSisi.map((p) => `<option value="${esc(p._id)}"${sudahPick.has(p._id) ? ' disabled' : ''}>${esc(p.nickname)}${sudahPick.has(p._id) ? ' (sudah pick)' : ''}</option>`).join('')}</select>
+              <label class="form-label small mb-1">Lane</label>
+              <select id="sel-lane" class="form-select form-select-sm mb-2"><option value="">- pilih lane -</option>
+                ${lanes.map((x) => `<option${laneDipakai.has(x) ? ' disabled' : ''}>${esc(x)}</option>`).join('')}</select>
+              <label class="form-label small mb-1">Skin (milik pemain)</label>
+              <select id="sel-skin" class="form-select form-select-sm mb-2"><option value="">Tanpa skin</option></select>` : ''}
+            <div class="d-grid gap-2">
+              <button class="btn btn-${pick ? 'success' : 'danger'}" id="konfirmasi">${pick ? 'Konfirmasi Pick' : 'Konfirmasi Ban'}</button>
+              <button class="btn btn-outline-warning btn-sm" id="timeout">Catat Timeout</button>
+            </div>
+          </div></div>
+          <div class="d-flex gap-2 mb-3">
+            <button class="btn btn-outline-secondary btn-sm" id="undo" ${st.aksi.length ? '' : 'disabled'}>Batalkan langkah terakhir</button>
+          </div>
+        </div>
+      </div>
+      <hr>${papanHtml()}`;
+
+    gambarGrid(terpakai);
+    $('#cari').addEventListener('input', (e) => { cari = e.target.value; gambarGrid(terpakai); });
+    $('#filter-role').addEventListener('change', (e) => { filterRole = e.target.value; gambarGrid(terpakai); });
+    $('#konfirmasi').addEventListener('click', () => konfirmasi(false));
+    $('#timeout').addEventListener('click', () => konfirmasi(true));
+    $('#undo').addEventListener('click', undo);
+    if (pick) {
+      const ubahSkin = async () => {
+        const sel = $('#sel-skin'), p = $('#sel-pemain').value;
+        sel.innerHTML = '<option value="">Tanpa skin</option>';
+        if (!p || !dipilih) return;
+        (await api('/api/players/' + p + '/skins?id_hero=' + dipilih)).forEach((s) => sel.insertAdjacentHTML('beforeend', `<option value="${esc(s._id)}">${esc(s.nama_skin)} (${esc(s.tier)})</option>`));
+      };
+      $('#sel-pemain').addEventListener('change', ubahSkin);
+      app._ubahSkin = ubahSkin;
+    }
+    mulaiTimer(f.durasi_giliran_detik, l.turn);
+  }
+
+  function gambarGrid(terpakai) {
+    const q = cari.trim().toLowerCase();
+    const daftar = heroes.filter((h) => (!q || h.nama_hero.toLowerCase().includes(q)) && (!filterRole || h.roles.some((r) => r.id_role === filterRole)));
+    $('#grid').innerHTML = daftar.length ? daftar.map((h) => `
+      <div class="hero-card${terpakai.has(h._id) ? ' terpakai' : ''}${dipilih === h._id ? ' dipilih' : ''}" data-id="${esc(h._id)}" title="${terpakai.has(h._id) ? 'Sudah dipakai di match ini' : ''}">
+        <div class="avatar" style="background:${warnaHero(h.nama_hero)}">${esc(h.nama_hero[0])}</div>
+        <div class="nama">${esc(h.nama_hero)}</div><div class="role">${esc((h.roles[0] || {}).nama_role || '')}</div></div>`).join('')
+      : '<div class="text-secondary p-3">Hero tidak ditemukan.</div>';
+    $$('.hero-card:not(.terpakai)', $('#grid')).forEach((k) => k.addEventListener('click', () => {
+      dipilih = k.dataset.id;
+      $$('.hero-card').forEach((x) => x.classList.toggle('dipilih', x === k));
+      $('#pilihan').textContent = heroes.find((h) => h._id === dipilih).nama_hero;
+      if (app._ubahSkin && $('#sel-skin')) app._ubahSkin();
+    }));
+  }
+
+  function papanHtml() {
+    const f = st.format;
+    const kolom = (sisi) => {
+      const baris = f.urutan.filter((u) => u.sisi === sisi);
+      return `<div class="col-md-6"><div class="papan bg-sisi-${warna(sisi)}"><h6 class="sisi-${warna(sisi)}">${esc(st.teams[sisi].nama_tim)} <span class="small">(${sisi})</span></h6>
+        ${['BAN', 'PICK'].map((tipe) => `<div class="small text-secondary mt-2 mb-1">${tipe === 'BAN' ? 'Ban' : 'Pick'}</div>` + baris.filter((u) => u.tipe === tipe).map((u) => {
+          const a = st.aksi.find((x) => x.turn_number === u.turn);
+          if (!a) return `<div class="slot"><span class="no">#${u.turn}</span><span class="text-secondary">${st.langkah_berikut && st.langkah_berikut.turn === u.turn ? 'giliran sekarang' : 'menunggu'}</span></div>`;
+          if (a.status === 'Timeout') return `<div class="slot terisi timeout"><span class="no">#${u.turn}</span>Timeout</div>`;
+          const extra = tipe === 'PICK' ? `<span class="ms-auto small text-secondary">${esc(a.pemain || '')} · ${esc(a.lane || '')}${a.skin ? ' · ' + esc(a.skin) : ''}</span>` : '';
+          return `<div class="slot terisi ${tipe === 'BAN' ? 'ban' : ''}"><span class="no">#${u.turn}</span><b>${esc(a.hero)}</b>${extra}</div>`;
+        }).join('')).join('')}</div></div>`;
+    };
+    return `<div class="row g-3">${kolom('BLUE')}${kolom('RED')}</div>`;
+  }
+
+  function mulaiTimer(detik, turn) {
+    clearInterval(timer); mulaiGiliran = Date.now(); turnTimer = turn;
+    timer = setInterval(() => {
+      const sisa = detik - Math.floor((Date.now() - mulaiGiliran) / 1000);
+      const el = $('#timer'); if (!el) return clearInterval(timer);
+      el.textContent = Math.max(0, sisa); el.classList.toggle('habis', sisa <= 5);
+      if (sisa <= 0) { clearInterval(timer); toast('Waktu habis, giliran dicatat sebagai Timeout.', 'warning'); konfirmasi(true); }
+    }, 250);
+  }
+
+  async function konfirmasi(timeout) {
+    if (kirim) return; // cegah klik ganda
+    const l = st.langkah_berikut;
+    const body = { turn: l.turn, durasi_detik: Math.round((Date.now() - mulaiGiliran) / 1000), timeout };
+    if (!timeout) {
+      if (!dipilih) return toast('Pilih hero terlebih dahulu.');
+      body.id_hero = dipilih;
+      if (l.tipe === 'PICK') {
+        body.id_player = $('#sel-pemain').value; body.lane = $('#sel-lane').value; body.id_skin = $('#sel-skin').value || undefined;
+        if (!body.id_player) return toast('Pilih pemain.');
+        if (!body.lane) return toast('Pilih lane.');
+      }
+    }
+    kirim = true;
+    try { st = await api('/api/matches/' + id + '/actions', { method: 'POST', body }); dipilih = null; }
+    catch (e) { toast(e.message); if (e.status === 409) st = await api('/api/matches/' + id + '/state'); }
+    kirim = false; render();
+  }
+
+  async function undo() {
+    try { st = await api('/api/matches/' + id + '/actions/last', { method: 'DELETE' }); dipilih = null; render(); toast('Langkah terakhir dibatalkan.', 'secondary'); }
+    catch (e) { toast(e.message); }
+  }
+
+  function renderSelesai() {
+    app.innerHTML = `<div class="text-center py-4"><h3>Draft selesai</h3><p class="text-secondary">Semua ${st.format.urutan.length} langkah sudah tercatat.</p>
+      <a class="btn btn-info" href="#/ringkasan/${esc(id)}">Lanjut ke Ringkasan</a>
+      <button class="btn btn-outline-secondary ms-2" id="undo2">Batalkan langkah terakhir</button></div><hr>${papanHtml()}`;
+    $('#undo2').addEventListener('click', undo);
+  }
+
+  render();
+}
+
+// ===================== 4. RINGKASAN =====================
+async function ringkasan(id) {
+  const st = await api('/api/matches/' + id + '/state');
+  if (st.match.status === 'Selesai') { location.hash = '#/match/' + id; return; }
+  const total = st.aksi.reduce((s, a) => s + (a.durasi_detik || 0), 0);
+  app.innerHTML = `
+    <h2 class="h4">Ringkasan draft</h2>
+    <p class="text-secondary">${esc(st.format.nama_format)} · ${st.aksi.length} dari ${st.format.urutan.length} langkah · total waktu ${fmtDurasi(total)}</p>
+    ${papanStatik(st.aksi, st.teams)}
+    ${!st.selesai_draft ? `<div class="alert alert-warning mt-3">Draft belum selesai. <a class="alert-link" href="#/draft/${esc(id)}">Kembali ke draft</a></div>` : `
+    <div class="card mt-3"><div class="card-body">
+      <h6>Tim pemenang (opsional)</h6>
+      <div class="btn-group mb-3" role="group">
+        <input type="radio" class="btn-check" name="menang" id="m0" value="" checked><label class="btn btn-outline-secondary" for="m0">Belum dicatat</label>
+        <input type="radio" class="btn-check" name="menang" id="m1" value="BLUE"><label class="btn btn-outline-primary" for="m1">${esc(st.teams.BLUE.nama_tim)}</label>
+        <input type="radio" class="btn-check" name="menang" id="m2" value="RED"><label class="btn btn-outline-danger" for="m2">${esc(st.teams.RED.nama_tim)}</label>
+      </div>
+      <div><button class="btn btn-info" id="tutup">Tutup Match</button>
+      <a class="btn btn-outline-secondary ms-2" href="#/draft/${esc(id)}">Kembali ke draft</a></div>
+      <div class="form-text mt-2">Jika pemenang dicatat, statistik pemain-hero (total match dan menang) ikut diperbarui.</div>
+    </div></div>`}`;
+  const tb = $('#tutup');
+  if (tb) tb.addEventListener('click', async () => {
+    try { tb.disabled = true; await api('/api/matches/' + id + '/finish', { method: 'POST', body: { pemenang: ($('input[name=menang]:checked') || {}).value || null } }); toast('Match ditutup.', 'success'); location.hash = '#/match/' + id; }
+    catch (e) { tb.disabled = false; toast(e.message); }
+  });
+}
+
+function papanStatik(aksi, teams) {
+  const kolom = (sisi) => {
+    const a = aksi.filter((x) => x.sisi === sisi);
+    const baris = (tipe) => a.filter((x) => x.tipe_aksi === tipe).map((x) => {
+      if (x.status === 'Timeout') return `<div class="slot terisi timeout"><span class="no">#${x.turn_number}</span>Timeout</div>`;
+      const extra = tipe === 'PICK' ? `<span class="ms-auto small text-secondary">${esc(x.pemain || '')} · ${esc(x.lane || '')}${x.skin ? ' · ' + esc(x.skin) : ''}</span>` : '';
+      return `<div class="slot terisi ${tipe === 'BAN' ? 'ban' : ''}"><span class="no">#${x.turn_number}</span><b>${esc(x.hero)}</b>${extra}</div>`;
+    }).join('') || '<div class="text-secondary small">-</div>';
+    return `<div class="col-md-6"><div class="papan bg-sisi-${warna(sisi)}"><h6 class="sisi-${warna(sisi)}">${esc((teams[sisi] || {}).nama_tim || sisi)} <span class="small">(${sisi})</span></h6>
+      <div class="small text-secondary mb-1">Ban</div>${baris('BAN')}<div class="small text-secondary mt-2 mb-1">Pick</div>${baris('PICK')}</div></div>`;
+  };
+  return `<div class="row g-3">${kolom('BLUE')}${kolom('RED')}</div>`;
+}
+
+// ===================== 5. RIWAYAT DAN STATISTIK =====================
+async function riwayat() {
+  const formats = await api('/api/formats?semua=1');
+  const q = { dari: '', sampai: '', id_format: '', halaman: 1 };
+  app.innerHTML = `
+    <ul class="nav nav-tabs mb-3"><li class="nav-item"><button class="nav-link active" data-tab="riwayat">Riwayat match</button></li><li class="nav-item"><button class="nav-link" data-tab="statistik">Statistik</button></li></ul>
+    <div id="tab-riwayat">
+      <div class="row g-2 mb-3">
+        <div class="col-6 col-md-3"><label class="form-label small mb-0">Dari tanggal</label><input type="date" id="f-dari" class="form-control form-control-sm"></div>
+        <div class="col-6 col-md-3"><label class="form-label small mb-0">Sampai tanggal</label><input type="date" id="f-sampai" class="form-control form-control-sm"></div>
+        <div class="col-md-4"><label class="form-label small mb-0">Format</label><select id="f-format" class="form-select form-select-sm"><option value="">Semua format</option>${formats.map((f) => `<option value="${esc(f._id)}">${esc(f.nama_format)}</option>`).join('')}</select></div>
+        <div class="col-md-2 d-flex align-items-end"><button class="btn btn-sm btn-outline-secondary w-100" id="f-reset">Reset</button></div>
+      </div>
+      <div id="hasil"></div>
+    </div>
+    <div id="tab-statistik" class="d-none"></div>`;
+
+  async function muat() {
+    const p = new URLSearchParams({ limit: 8, halaman: q.halaman });
+    ['dari', 'sampai', 'id_format'].forEach((k) => q[k] && p.set(k, q[k]));
+    const r = await api('/api/matches?' + p);
+    const hal = Math.max(1, Math.ceil(r.total / r.limit));
+    $('#hasil').innerHTML = tabelMatch(r.data) + `<div class="d-flex justify-content-between align-items-center"><span class="small text-secondary">${r.total} match</span>
+      <div><button class="btn btn-sm btn-outline-secondary" id="prev" ${q.halaman <= 1 ? 'disabled' : ''}>‹</button> <span class="mx-2 small">Halaman ${q.halaman} / ${hal}</span> <button class="btn btn-sm btn-outline-secondary" id="next" ${q.halaman >= hal ? 'disabled' : ''}>›</button></div></div>`;
+    $('#prev').addEventListener('click', () => { q.halaman--; muat(); });
+    $('#next').addEventListener('click', () => { q.halaman++; muat(); });
+  }
+  const ubah = () => { q.dari = $('#f-dari').value; q.sampai = $('#f-sampai').value; q.id_format = $('#f-format').value; q.halaman = 1; muat().catch((e) => toast(e.message)); };
+  ['#f-dari', '#f-sampai', '#f-format'].forEach((s) => $(s).addEventListener('change', ubah));
+  $('#f-reset').addEventListener('click', () => { $('#f-dari').value = $('#f-sampai').value = $('#f-format').value = ''; ubah(); });
+
+  let statDimuat = false;
+  $$('[data-tab]').forEach((b) => b.addEventListener('click', async () => {
+    $$('[data-tab]').forEach((x) => x.classList.toggle('active', x === b));
+    $('#tab-riwayat').classList.toggle('d-none', b.dataset.tab !== 'riwayat');
+    $('#tab-statistik').classList.toggle('d-none', b.dataset.tab !== 'statistik');
+    if (b.dataset.tab === 'statistik' && !statDimuat) { statDimuat = true; await statistik().catch((e) => toast(e.message)); }
+  }));
+  await muat();
+}
+
+async function statistik() {
+  const [ring, ban, pick, wr, bln, dur] = await Promise.all([
+    api('/api/stats/ringkasan'), api('/api/stats/hero?tipe=BAN&limit=10'), api('/api/stats/hero?tipe=PICK&limit=10'),
+    api('/api/stats/winrate?min=10&limit=10'), api('/api/stats/bulanan'), api('/api/stats/durasi'),
+  ]);
+  const bar = (rows, f, maks) => rows.map((r) => `<div class="d-flex align-items-center gap-2 mb-1"><div style="width:90px" class="small text-truncate">${esc(r.hero)}</div>
+    <div class="flex-grow-1 bg-body-secondary rounded" style="height:16px"><div class="rounded" style="height:16px;width:${(r.total / maks) * 100}%;background:${f}"></div></div><div class="small" style="width:28px">${r.total}</div></div>`).join('') || '<div class="text-secondary small">Belum ada data.</div>';
+  const maksLane = Math.max(1, ...ring.per_lane.map((x) => x.n));
+  $('#tab-statistik').innerHTML = `
+    <div class="row g-3">
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>10 hero paling sering di-ban</h6>${bar(ban, '#ef4444', ban.length ? ban[0].total : 1)}</div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>10 hero paling sering di-pick</h6>${bar(pick, '#22c55e', pick.length ? pick[0].total : 1)}</div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Win rate hero (min. 10 match)</h6>
+        <div class="table-responsive"><table class="table table-sm tabel-rapat mb-0"><thead><tr><th>Hero</th><th>Match</th><th>Win rate</th><th>MMR rata-rata</th></tr></thead><tbody>
+        ${wr.map((x) => `<tr><td>${esc(x.nama_hero)}</td><td>${x.total_match}</td><td><b>${x.win_rate}%</b></td><td>${x.avg_mmr}</td></tr>`).join('') || '<tr><td colspan="4" class="text-secondary">Belum ada data.</td></tr>'}</tbody></table></div></div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Pick per lane</h6>
+        ${ring.per_lane.map((x) => `<div class="d-flex align-items-center gap-2 mb-1"><div style="width:90px" class="small">${esc(x._id)}</div><div class="flex-grow-1 bg-body-secondary rounded" style="height:16px"><div class="rounded bg-info" style="height:16px;width:${(x.n / maksLane) * 100}%"></div></div><div class="small" style="width:28px">${x.n}</div></div>`).join('') || '<div class="text-secondary small">Belum ada data.</div>'}
+        <h6 class="mt-3">Match per bulan</h6><div class="small">${bln.map((x) => `<span class="badge text-bg-secondary me-1">${esc(x._id)}: ${x.jumlah}</span>`).join('')}</div></div></div></div>
+      <div class="col-12"><div class="card"><div class="card-body"><h6>Durasi giliran per format (detik)</h6>
+        <div class="table-responsive"><table class="table table-sm tabel-rapat mb-0"><thead><tr><th>Format</th><th>Rata-rata</th><th>Tercepat</th><th>Terlama</th></tr></thead><tbody>
+        ${dur.map((x) => `<tr><td>${esc(x.format)}</td><td>${x.rata2}</td><td>${x.tercepat}</td><td>${x.terlama}</td></tr>`).join('')}</tbody></table></div></div></div></div>
+    </div>`;
+}
+
+// ===================== 6. DETAIL MATCH =====================
+async function detailMatch(id) {
+  const { match: m, board } = await api('/api/matches/' + id);
+  const teams = {}; m.tim.forEach((t) => { teams[t.warna_aksi] = t; });
+  app.innerHTML = `
+    <a href="#/riwayat" class="small">‹ Riwayat</a>
+    <div class="d-flex flex-wrap justify-content-between align-items-center my-2">
+      <h2 class="h4 mb-0"><span class="sisi-blue">${esc((teams.BLUE || {}).nama_tim)}</span> vs <span class="sisi-red">${esc((teams.RED || {}).nama_tim)}</span></h2>
+      <div>${m.status === 'Selesai' ? '<span class="badge text-bg-secondary">Selesai</span>' : '<span class="badge text-bg-warning">Berlangsung</span>'}${m.pemenang ? ` <span class="badge text-bg-success">Menang: ${esc((teams[m.pemenang] || {}).nama_tim)}</span>` : ''}</div>
+    </div>
+    <p class="text-secondary">${esc(m.format.nama_format)} · ${fmtTgl(m.tanggal_match)} · durasi draft ${fmtDurasi(m.durasi_draft_detik)} · ${board.length} langkah</p>
+    ${m.status === 'Berlangsung' ? `<a class="btn btn-warning btn-sm mb-3" href="#/draft/${esc(id)}">Lanjutkan draft</a>` : ''}
+    ${papanStatik(board, teams)}
+    <h6 class="mt-4">Urutan langkah</h6>
+    <div class="table-responsive"><table class="table table-sm tabel-rapat"><thead><tr><th>#</th><th>Sisi</th><th>Aksi</th><th>Hero</th><th>Pemain</th><th>Lane</th><th>Skin</th><th>Durasi</th></tr></thead><tbody>
+      ${board.map((a) => `<tr class="${a.status === 'Timeout' ? 'table-warning' : ''}"><td>${a.turn_number}</td><td class="sisi-${warna(a.sisi)}">${esc(a.sisi)}</td><td>${esc(a.tipe_aksi)}</td><td>${a.status === 'Timeout' ? '<i>Timeout</i>' : esc(a.hero)}</td><td>${esc(a.pemain || '-')}</td><td>${esc(a.lane || '-')}</td><td>${esc(a.skin || '-')}</td><td>${a.durasi_detik ?? '-'} dtk</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+// ===================== PEMAIN (F10) =====================
+async function daftarPemain() {
+  const p = await api('/api/players');
+  app.innerHTML = `<h2 class="h4">Pemain</h2><div class="table-responsive"><table class="table table-hover align-middle tabel-rapat"><thead><tr><th>Nickname</th><th>Server</th><th>Rank</th><th>Lane utama</th><th></th></tr></thead><tbody>
+    ${p.map((x) => `<tr><td>${esc(x.nickname)}</td><td>${esc(x.nama_server)}</td><td>${esc(x.rank)}</td><td>${esc(x.lane_utama)}</td><td class="text-end"><a class="btn btn-sm btn-outline-info" href="#/pemain/${esc(x._id)}">Profil</a></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function profilPemain(id) {
+  const { player: p, skin, stat } = await api('/api/players/' + id);
+  app.innerHTML = `
+    <a href="#/pemain" class="small">‹ Pemain</a>
+    <h2 class="h4 mt-2">${esc(p.nickname)}</h2>
+    <p class="text-secondary">${esc(p.nama_server)} · ${esc(p.rank)} · lane utama ${esc(p.lane_utama)}</p>
+    <div class="row g-3"><div class="col-lg-7"><div class="card"><div class="card-body"><h6>Statistik per hero</h6>
+      <div class="table-responsive"><table class="table table-sm tabel-rapat mb-0"><thead><tr><th>Hero</th><th>Match</th><th>Menang</th><th>Win rate</th><th>MMR</th></tr></thead><tbody>
+      ${stat.map((s) => `<tr><td>${esc(s.hero)}</td><td>${s.total_match_hero}</td><td>${s.total_menang}</td><td>${s.win_rate}%</td><td>${s.mmr_hero}</td></tr>`).join('') || '<tr><td colspan="5" class="text-secondary">Belum ada data.</td></tr>'}</tbody></table></div></div></div></div>
+    <div class="col-lg-5"><div class="card"><div class="card-body"><h6>Skin yang dimiliki (${skin.length})</h6>
+      ${skin.map((s) => `<div class="d-flex justify-content-between small border-bottom py-1"><span>${esc(s.nama_skin)}</span><span class="text-secondary">${esc(s.hero)} · ${esc(s.tier)}</span></div>`).join('') || '<div class="text-secondary small">Belum punya skin.</div>'}</div></div></div></div>`;
+}
+
+// ===================== ADMIN (F1, F2) =====================
+async function admin() {
+  const [heroes, roles, servers, formats] = await Promise.all([api('/api/heroes?semua=1'), api('/api/roles'), api('/api/servers'), api('/api/formats?semua=1')]);
+  const optRole = (sel, kosong) => (kosong ? '<option value="">' + kosong + '</option>' : '') + roles.map((r) => `<option value="${esc(r._id)}"${sel === r._id ? ' selected' : ''}>${esc(r.nama_role)}</option>`).join('');
+  app.innerHTML = `
+    <h2 class="h4">Admin data master</h2>
+    <ul class="nav nav-tabs mb-3" id="admin-tab">${['hero', 'role', 'server', 'format'].map((t, i) => `<li class="nav-item"><button class="nav-link${i ? '' : ' active'}" data-a="${t}">${{ hero: 'Hero', role: 'Role', server: 'Server', format: 'Format draft' }[t]}</button></li>`).join('')}</ul>
+    <div id="admin-isi"></div>`;
+
+  const panel = {
+    hero() {
+      return `<form id="form-hero" class="row g-2 mb-3 align-items-end">
+          <div class="col-md-3"><label class="form-label small mb-0">Nama hero</label><input class="form-control form-control-sm" name="nama_hero" required maxlength="40"></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Harga BP</label><input class="form-control form-control-sm" name="harga_bp" type="number" min="0" value="15000" required></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Role utama</label><select class="form-select form-select-sm" name="utama" required>${optRole('', '- pilih -')}</select></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Role sekunder</label><select class="form-select form-select-sm" name="sekunder">${optRole('', '(tidak ada)')}</select></div>
+          <div class="col-md-3"><button class="btn btn-info btn-sm w-100">Tambah hero</button></div></form>
+        <div class="table-responsive"><table class="table table-sm align-middle tabel-rapat"><thead><tr><th>Hero</th><th>Harga BP</th><th>Role utama</th><th>Role sekunder</th><th>Status</th><th></th></tr></thead><tbody>
+        ${heroes.map((h) => {
+          const u = h.roles.find((r) => r.jenis_role === 'Utama'), s = h.roles.find((r) => r.jenis_role === 'Sekunder');
+          return `<tr data-id="${esc(h._id)}"><td><input class="form-control form-control-sm" data-f="nama_hero" value="${esc(h.nama_hero)}"></td>
+            <td style="width:110px"><input class="form-control form-control-sm" data-f="harga_bp" type="number" min="0" value="${h.harga_bp}"></td>
+            <td><select class="form-select form-select-sm" data-f="utama">${optRole(u && u.id_role, '- pilih -')}</select></td>
+            <td><select class="form-select form-select-sm" data-f="sekunder">${optRole(s && s.id_role, '(tidak ada)')}</select></td>
+            <td><div class="form-check form-switch"><input class="form-check-input" type="checkbox" data-f="aktif" ${h.aktif ? 'checked' : ''}></div></td>
+            <td class="text-nowrap"><button class="btn btn-sm btn-outline-info" data-aksi="simpan">Simpan</button> <button class="btn btn-sm btn-outline-danger" data-aksi="hapus">Hapus</button></td></tr>`;
+        }).join('')}</tbody></table></div>`;
+    },
+    role() { return sederhana('role', 'nama_role', roles); },
+    server() { return sederhana('server', 'nama_server', servers); },
+    format() {
+      return `<div class="alert alert-info small">Urutan ban dan pick setiap format disimpan di koleksi <code>draft_format</code>. Di sini kamu bisa mengaktifkan atau menonaktifkan format yang muncul di layar Setup.</div>
+        <div class="table-responsive"><table class="table table-sm align-middle tabel-rapat"><thead><tr><th>Format</th><th>Kategori</th><th>Ban</th><th>Pick</th><th>Detik/giliran</th><th>Urutan</th><th>Aktif</th></tr></thead><tbody>
+        ${formats.map((f) => `<tr><td>${esc(f.nama_format)}</td><td>${esc(f.kategori)}</td><td>${f.total_ban}</td><td>${f.total_pick}</td><td>${f.durasi_giliran_detik}</td><td>${urutanHtml(f.urutan)}</td>
+          <td><div class="form-check form-switch"><input class="form-check-input" type="checkbox" data-format="${esc(f._id)}" ${f.aktif ? 'checked' : ''}></div></td></tr>`).join('')}</tbody></table></div>`;
+    },
+  };
+
+  function sederhana(koleksi, field, data) {
+    return `<form id="form-${koleksi}" class="row g-2 mb-3"><div class="col-md-5"><input class="form-control form-control-sm" name="${field}" placeholder="Nama baru" required maxlength="40"></div><div class="col-md-2"><button class="btn btn-info btn-sm w-100">Tambah</button></div></form>
+      <table class="table table-sm align-middle tabel-rapat"><thead><tr><th>ID</th><th>Nama</th><th></th></tr></thead><tbody>
+      ${data.map((d) => `<tr data-id="${esc(d._id)}"><td>${esc(d._id)}</td><td><input class="form-control form-control-sm" data-f="${field}" value="${esc(d[field])}"></td>
+        <td class="text-nowrap"><button class="btn btn-sm btn-outline-info" data-aksi="simpan">Simpan</button> <button class="btn btn-sm btn-outline-danger" data-aksi="hapus">Hapus</button></td></tr>`).join('')}</tbody></table>`;
+  }
+
+  async function segarkan(tab) { await admin(); $(`[data-a=${tab}]`).click(); }
+
+  function pasang(tab) {
+    const isi = $('#admin-isi'); isi.innerHTML = panel[tab]();
+    const koleksi = { hero: 'hero', role: 'role', server: 'server' }[tab];
+    const form = $('form', isi);
+    if (form) form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const d = Object.fromEntries(new FormData(form));
+      try { await api('/api/master/' + koleksi, { method: 'POST', body: d }); toast('Data ditambahkan.', 'success'); await segarkan(tab); } catch (er) { toast(er.message); }
+    });
+    $$('tr[data-id]', isi).forEach((tr) => {
+      const id = tr.dataset.id;
+      const simp = $('[data-aksi=simpan]', tr), hap = $('[data-aksi=hapus]', tr);
+      simp.addEventListener('click', async () => {
+        const body = {};
+        $$('[data-f]', tr).forEach((el) => { body[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; });
+        try {
+          await api('/api/master/' + koleksi + '/' + id, { method: 'PUT', body });
+          if (tab === 'hero' && body.utama) await api('/api/heroes/' + id + '/roles', { method: 'PUT', body: { utama: body.utama, sekunder: body.sekunder || null } });
+          toast('Tersimpan.', 'success');
+        } catch (er) { toast(er.message); }
+      });
+      hap.addEventListener('click', async () => {
+        if (!confirm('Hapus data ini?')) return;
+        try { const r = await api('/api/master/' + koleksi + '/' + id, { method: 'DELETE' }); toast(r.pesan || 'Data dihapus.', r.dinonaktifkan ? 'warning' : 'success'); await segarkan(tab); } catch (er) { toast(er.message); }
+      });
+    });
+    $$('[data-format]', isi).forEach((el) => el.addEventListener('change', async () => {
+      try { await api('/api/master/draft_format/' + el.dataset.format, { method: 'PUT', body: { aktif: el.checked } }); toast('Format diperbarui.', 'success'); } catch (er) { el.checked = !el.checked; toast(er.message); }
+    }));
+  }
+
+  $$('[data-a]').forEach((b) => b.addEventListener('click', () => { $$('[data-a]').forEach((x) => x.classList.toggle('active', x === b)); pasang(b.dataset.a); }));
+  pasang('hero');
+}
