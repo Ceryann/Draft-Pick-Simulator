@@ -10,6 +10,8 @@ const fmtTgl = (d) => new Date(d).toLocaleString('id-ID', { day: '2-digit', mont
 const fmtDurasi = (s) => (s == null ? '-' : Math.floor(s / 60) + 'm ' + (s % 60) + 'd');
 const PALET = ['#6366f1', '#0ea5e9', '#14b8a6', '#f59e0b', '#ec4899', '#8b5cf6', '#22c55e', '#f97316'];
 const warnaHero = (nama) => PALET[[...String(nama)].reduce((a, c) => a + c.charCodeAt(0), 0) % PALET.length];
+// Keterangan tambahan satu pick: pemain, lane, skin, battle spell, emblem
+const infoPick = (a) => [a.pemain, a.lane, a.skin, a.spell, a.emblem && a.emblem + ' emblem'].filter(Boolean).map(esc).join(' · ');
 
 async function api(url, opt = {}) {
   const r = await fetch(url, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opt, opt.body ? { body: JSON.stringify(opt.body) } : {}));
@@ -74,7 +76,7 @@ async function beranda() {
     <div class="row g-4 align-items-center mb-4">
       <div class="col-lg-7">
         <h1 class="display-6 fw-bold">Simulasi draft Mobile Legends, tersimpan di MongoDB.</h1>
-        <p class="text-secondary">Pilih format pertandingan (Ranked Legend, Ranked Mythic, Tournament, dan lainnya), jalankan ban dan pick bergiliran, lalu lihat statistik dari semua draft yang pernah kamu catat.</p>
+        <p class="text-secondary">Pilih format pertandingan (Ranked Legend, Ranked Mythic, Tournament, dan lainnya), jalankan ban dan pick bergiliran lengkap dengan battle spell dan emblem, lalu lihat statistik dari semua draft yang pernah kamu catat.</p>
         <a class="btn btn-info btn-lg" href="#/setup">Draft Baru</a>
         <a class="btn btn-outline-secondary btn-lg ms-2" href="#/riwayat">Riwayat</a>
       </div>
@@ -157,7 +159,9 @@ async function setup() {
 async function draft(id) {
   let st = await api('/api/matches/' + id + '/state');
   if (st.match.status === 'Selesai') { location.hash = '#/match/' + id; return; }
-  const [heroes, roles, players, lanes] = await Promise.all([api('/api/heroes'), api('/api/roles'), api('/api/players'), api('/api/lanes')]);
+  const [heroes, roles, players, lanes, spells, emblems] = await Promise.all([
+    api('/api/heroes'), api('/api/roles'), api('/api/players'), api('/api/lanes'), api('/api/spells'), api('/api/emblems'),
+  ]);
   const roster = baca('roster-' + id);
   let dipilih = null, filterRole = '', cari = '', timer = null, mulaiGiliran = Date.now(), turnTimer = null, kirim = false;
   bersihkan = () => clearInterval(timer);
@@ -202,7 +206,13 @@ async function draft(id) {
               <select id="sel-lane" class="form-select form-select-sm mb-2"><option value="">- pilih lane -</option>
                 ${lanes.map((x) => `<option${laneDipakai.has(x) ? ' disabled' : ''}>${esc(x)}</option>`).join('')}</select>
               <label class="form-label small mb-1">Skin (milik pemain)</label>
-              <select id="sel-skin" class="form-select form-select-sm mb-2"><option value="">Tanpa skin</option></select>` : ''}
+              <select id="sel-skin" class="form-select form-select-sm mb-2"><option value="">Tanpa skin</option></select>
+              <label class="form-label small mb-1">Battle spell</label>
+              <select id="sel-spell" class="form-select form-select-sm mb-2"><option value="">- opsional -</option>
+                ${spells.map((s) => `<option value="${esc(s._id)}">${esc(s.nama_spell)} (${s.cooldown_detik} dtk)</option>`).join('')}</select>
+              <label class="form-label small mb-1">Emblem</label>
+              <select id="sel-emblem" class="form-select form-select-sm mb-2"><option value="">- opsional -</option>
+                ${emblems.map((e) => `<option value="${esc(e._id)}">${esc(e.nama_emblem)}</option>`).join('')}</select>` : ''}
             <div class="d-grid gap-2">
               <button class="btn btn-${pick ? 'success' : 'danger'}" id="konfirmasi">${pick ? 'Konfirmasi Pick' : 'Konfirmasi Ban'}</button>
               <button class="btn btn-outline-warning btn-sm" id="timeout">Catat Timeout</button>
@@ -230,6 +240,11 @@ async function draft(id) {
       };
       $('#sel-pemain').addEventListener('change', ubahSkin);
       app._ubahSkin = ubahSkin;
+      // Saran otomatis: jungler memakai Retribution; emblem mengikuti role utama hero
+      $('#sel-lane').addEventListener('change', (e) => {
+        const r = spells.find((s) => s.nama_spell === 'Retribution');
+        if (e.target.value === 'Jungle' && r) $('#sel-spell').value = r._id;
+      });
     }
     mulaiTimer(f.durasi_giliran_detik, l.turn);
   }
@@ -245,8 +260,14 @@ async function draft(id) {
     $$('.hero-card:not(.terpakai)', $('#grid')).forEach((k) => k.addEventListener('click', () => {
       dipilih = k.dataset.id;
       $$('.hero-card').forEach((x) => x.classList.toggle('dipilih', x === k));
-      $('#pilihan').textContent = heroes.find((h) => h._id === dipilih).nama_hero;
+      const hero = heroes.find((h) => h._id === dipilih);
+      $('#pilihan').textContent = hero.nama_hero;
       if (app._ubahSkin && $('#sel-skin')) app._ubahSkin();
+      const selEmblem = $('#sel-emblem');
+      if (selEmblem) {
+        const e = emblems.find((x) => x.nama_emblem === (hero.roles[0] || {}).nama_role);
+        selEmblem.value = e ? e._id : '';
+      }
     }));
   }
 
@@ -259,7 +280,7 @@ async function draft(id) {
           const a = st.aksi.find((x) => x.turn_number === u.turn);
           if (!a) return `<div class="slot"><span class="no">#${u.turn}</span><span class="text-secondary">${st.langkah_berikut && st.langkah_berikut.turn === u.turn ? 'giliran sekarang' : 'menunggu'}</span></div>`;
           if (a.status === 'Timeout') return `<div class="slot terisi timeout"><span class="no">#${u.turn}</span>Timeout</div>`;
-          const extra = tipe === 'PICK' ? `<span class="ms-auto small text-secondary">${esc(a.pemain || '')} · ${esc(a.lane || '')}${a.skin ? ' · ' + esc(a.skin) : ''}</span>` : '';
+          const extra = tipe === 'PICK' ? `<span class="ms-auto small text-secondary">${infoPick(a)}</span>` : '';
           return `<div class="slot terisi ${tipe === 'BAN' ? 'ban' : ''}"><span class="no">#${u.turn}</span><b>${esc(a.hero)}</b>${extra}</div>`;
         }).join('')).join('')}</div></div>`;
     };
@@ -285,6 +306,7 @@ async function draft(id) {
       body.id_hero = dipilih;
       if (l.tipe === 'PICK') {
         body.id_player = $('#sel-pemain').value; body.lane = $('#sel-lane').value; body.id_skin = $('#sel-skin').value || undefined;
+        body.id_spell = $('#sel-spell').value || undefined; body.id_emblem = $('#sel-emblem').value || undefined;
         if (!body.id_player) return toast('Pilih pemain.');
         if (!body.lane) return toast('Pilih lane.');
       }
@@ -343,7 +365,7 @@ function papanStatik(aksi, teams) {
     const a = aksi.filter((x) => x.sisi === sisi);
     const baris = (tipe) => a.filter((x) => x.tipe_aksi === tipe).map((x) => {
       if (x.status === 'Timeout') return `<div class="slot terisi timeout"><span class="no">#${x.turn_number}</span>Timeout</div>`;
-      const extra = tipe === 'PICK' ? `<span class="ms-auto small text-secondary">${esc(x.pemain || '')} · ${esc(x.lane || '')}${x.skin ? ' · ' + esc(x.skin) : ''}</span>` : '';
+      const extra = tipe === 'PICK' ? `<span class="ms-auto small text-secondary">${infoPick(x)}</span>` : '';
       return `<div class="slot terisi ${tipe === 'BAN' ? 'ban' : ''}"><span class="no">#${x.turn_number}</span><b>${esc(x.hero)}</b>${extra}</div>`;
     }).join('') || '<div class="text-secondary small">-</div>';
     return `<div class="col-md-6"><div class="papan bg-sisi-${warna(sisi)}"><h6 class="sisi-${warna(sisi)}">${esc((teams[sisi] || {}).nama_tim || sisi)} <span class="small">(${sisi})</span></h6>
@@ -394,17 +416,20 @@ async function riwayat() {
 }
 
 async function statistik() {
-  const [ring, ban, pick, wr, bln, dur] = await Promise.all([
+  const [ring, ban, pick, wr, bln, dur, spl, emb] = await Promise.all([
     api('/api/stats/ringkasan'), api('/api/stats/hero?tipe=BAN&limit=10'), api('/api/stats/hero?tipe=PICK&limit=10'),
     api('/api/stats/winrate?min=10&limit=10'), api('/api/stats/bulanan'), api('/api/stats/durasi'),
+    api('/api/stats/spell'), api('/api/stats/emblem'),
   ]);
-  const bar = (rows, f, maks) => rows.map((r) => `<div class="d-flex align-items-center gap-2 mb-1"><div style="width:90px" class="small text-truncate">${esc(r.hero)}</div>
+  const bar = (rows, f, maks, kunci = 'hero') => rows.map((r) => `<div class="d-flex align-items-center gap-2 mb-1"><div style="width:90px" class="small text-truncate">${esc(r[kunci])}</div>
     <div class="flex-grow-1 bg-body-secondary rounded" style="height:16px"><div class="rounded" style="height:16px;width:${(r.total / maks) * 100}%;background:${f}"></div></div><div class="small" style="width:28px">${r.total}</div></div>`).join('') || '<div class="text-secondary small">Belum ada data.</div>';
   const maksLane = Math.max(1, ...ring.per_lane.map((x) => x.n));
   $('#tab-statistik').innerHTML = `
     <div class="row g-3">
       <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>10 hero paling sering di-ban</h6>${bar(ban, '#ef4444', ban.length ? ban[0].total : 1)}</div></div></div>
       <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>10 hero paling sering di-pick</h6>${bar(pick, '#22c55e', pick.length ? pick[0].total : 1)}</div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Battle spell paling sering dipakai</h6>${bar(spl, '#0ea5e9', spl.length ? spl[0].total : 1, 'nama')}</div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Emblem paling sering dipakai</h6>${bar(emb, '#f59e0b', emb.length ? emb[0].total : 1, 'nama')}</div></div></div>
       <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Win rate hero (min. 10 match)</h6>
         <div class="table-responsive"><table class="table table-sm tabel-rapat mb-0"><thead><tr><th>Hero</th><th>Match</th><th>Win rate</th><th>MMR rata-rata</th></tr></thead><tbody>
         ${wr.map((x) => `<tr><td>${esc(x.nama_hero)}</td><td>${x.total_match}</td><td><b>${x.win_rate}%</b></td><td>${x.avg_mmr}</td></tr>`).join('') || '<tr><td colspan="4" class="text-secondary">Belum ada data.</td></tr>'}</tbody></table></div></div></div></div>
@@ -431,8 +456,8 @@ async function detailMatch(id) {
     ${m.status === 'Berlangsung' ? `<a class="btn btn-warning btn-sm mb-3" href="#/draft/${esc(id)}">Lanjutkan draft</a>` : ''}
     ${papanStatik(board, teams)}
     <h6 class="mt-4">Urutan langkah</h6>
-    <div class="table-responsive"><table class="table table-sm tabel-rapat"><thead><tr><th>#</th><th>Sisi</th><th>Aksi</th><th>Hero</th><th>Pemain</th><th>Lane</th><th>Skin</th><th>Durasi</th></tr></thead><tbody>
-      ${board.map((a) => `<tr class="${a.status === 'Timeout' ? 'table-warning' : ''}"><td>${a.turn_number}</td><td class="sisi-${warna(a.sisi)}">${esc(a.sisi)}</td><td>${esc(a.tipe_aksi)}</td><td>${a.status === 'Timeout' ? '<i>Timeout</i>' : esc(a.hero)}</td><td>${esc(a.pemain || '-')}</td><td>${esc(a.lane || '-')}</td><td>${esc(a.skin || '-')}</td><td>${a.durasi_detik ?? '-'} dtk</td></tr>`).join('')}
+    <div class="table-responsive"><table class="table table-sm tabel-rapat"><thead><tr><th>#</th><th>Sisi</th><th>Aksi</th><th>Hero</th><th>Pemain</th><th>Lane</th><th>Skin</th><th>Spell</th><th>Emblem</th><th>Durasi</th></tr></thead><tbody>
+      ${board.map((a) => `<tr class="${a.status === 'Timeout' ? 'table-warning' : ''}"><td>${a.turn_number}</td><td class="sisi-${warna(a.sisi)}">${esc(a.sisi)}</td><td>${esc(a.tipe_aksi)}</td><td>${a.status === 'Timeout' ? '<i>Timeout</i>' : esc(a.hero)}</td><td>${esc(a.pemain || '-')}</td><td>${esc(a.lane || '-')}</td><td>${esc(a.skin || '-')}</td><td>${esc(a.spell || '-')}</td><td>${esc(a.emblem || '-')}</td><td>${a.durasi_detik ?? '-'} dtk</td></tr>`).join('')}
     </tbody></table></div>`;
 }
 
@@ -458,18 +483,23 @@ async function profilPemain(id) {
 
 // ===================== ADMIN (F1, F2) =====================
 async function admin() {
-  const [heroes, roles, servers, formats] = await Promise.all([api('/api/heroes?semua=1'), api('/api/roles'), api('/api/servers'), api('/api/formats?semua=1')]);
+  const [heroes, roles, servers, formats, spells, emblems] = await Promise.all([
+    api('/api/heroes?semua=1'), api('/api/roles'), api('/api/servers'), api('/api/formats?semua=1'), api('/api/spells'), api('/api/emblems'),
+  ]);
   const optRole = (sel, kosong) => (kosong ? '<option value="">' + kosong + '</option>' : '') + roles.map((r) => `<option value="${esc(r._id)}"${sel === r._id ? ' selected' : ''}>${esc(r.nama_role)}</option>`).join('');
+  const TAB = { hero: 'Hero', role: 'Role', server: 'Server', spell: 'Battle spell', emblem: 'Emblem', format: 'Format draft' };
   app.innerHTML = `
     <h2 class="h4">Admin data master</h2>
-    <ul class="nav nav-tabs mb-3" id="admin-tab">${['hero', 'role', 'server', 'format'].map((t, i) => `<li class="nav-item"><button class="nav-link${i ? '' : ' active'}" data-a="${t}">${{ hero: 'Hero', role: 'Role', server: 'Server', format: 'Format draft' }[t]}</button></li>`).join('')}</ul>
+    <ul class="nav nav-tabs mb-3" id="admin-tab">${Object.keys(TAB).map((t, i) => `<li class="nav-item"><button class="nav-link${i ? '' : ' active'}" data-a="${t}">${TAB[t]}</button></li>`).join('')}</ul>
     <div id="admin-isi"></div>`;
 
+  const tombol = '<td class="text-nowrap"><button class="btn btn-sm btn-outline-info" data-aksi="simpan">Simpan</button> <button class="btn btn-sm btn-outline-danger" data-aksi="hapus">Hapus</button></td>';
   const panel = {
     hero() {
-      return `<form id="form-hero" class="row g-2 mb-3 align-items-end">
+      return `<div class="alert alert-info small">Daftar hero dan role mengikuti data Mobile Legends. Harga BP bersifat opsional dan boleh dikosongkan.</div>
+        <form id="form-hero" class="row g-2 mb-3 align-items-end">
           <div class="col-md-3"><label class="form-label small mb-0">Nama hero</label><input class="form-control form-control-sm" name="nama_hero" required maxlength="40"></div>
-          <div class="col-md-2"><label class="form-label small mb-0">Harga BP</label><input class="form-control form-control-sm" name="harga_bp" type="number" min="0" value="15000" required></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Harga BP (opsional)</label><input class="form-control form-control-sm" name="harga_bp" type="number" min="0"></div>
           <div class="col-md-2"><label class="form-label small mb-0">Role utama</label><select class="form-select form-select-sm" name="utama" required>${optRole('', '- pilih -')}</select></div>
           <div class="col-md-2"><label class="form-label small mb-0">Role sekunder</label><select class="form-select form-select-sm" name="sekunder">${optRole('', '(tidak ada)')}</select></div>
           <div class="col-md-3"><button class="btn btn-info btn-sm w-100">Tambah hero</button></div></form>
@@ -477,15 +507,35 @@ async function admin() {
         ${heroes.map((h) => {
           const u = h.roles.find((r) => r.jenis_role === 'Utama'), s = h.roles.find((r) => r.jenis_role === 'Sekunder');
           return `<tr data-id="${esc(h._id)}"><td><input class="form-control form-control-sm" data-f="nama_hero" value="${esc(h.nama_hero)}"></td>
-            <td style="width:110px"><input class="form-control form-control-sm" data-f="harga_bp" type="number" min="0" value="${h.harga_bp}"></td>
+            <td style="width:110px"><input class="form-control form-control-sm" data-f="harga_bp" type="number" min="0" value="${h.harga_bp ?? ''}" placeholder="-"></td>
             <td><select class="form-select form-select-sm" data-f="utama">${optRole(u && u.id_role, '- pilih -')}</select></td>
             <td><select class="form-select form-select-sm" data-f="sekunder">${optRole(s && s.id_role, '(tidak ada)')}</select></td>
             <td><div class="form-check form-switch"><input class="form-check-input" type="checkbox" data-f="aktif" ${h.aktif ? 'checked' : ''}></div></td>
-            <td class="text-nowrap"><button class="btn btn-sm btn-outline-info" data-aksi="simpan">Simpan</button> <button class="btn btn-sm btn-outline-danger" data-aksi="hapus">Hapus</button></td></tr>`;
+            ${tombol}</tr>`;
         }).join('')}</tbody></table></div>`;
     },
     role() { return sederhana('role', 'nama_role', roles); },
     server() { return sederhana('server', 'nama_server', servers); },
+    spell() {
+      return `<form id="form-spell" class="row g-2 mb-3 align-items-end">
+          <div class="col-md-3"><label class="form-label small mb-0">Nama spell</label><input class="form-control form-control-sm" name="nama_spell" required maxlength="40"></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Cooldown (dtk)</label><input class="form-control form-control-sm" name="cooldown_detik" type="number" min="0" required></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Level unlock</label><input class="form-control form-control-sm" name="level_unlock" type="number" min="1" required></div>
+          <div class="col-md-2"><button class="btn btn-info btn-sm w-100">Tambah</button></div></form>
+        <div class="table-responsive"><table class="table table-sm align-middle tabel-rapat"><thead><tr><th>ID</th><th>Spell</th><th>Cooldown (dtk)</th><th>Level unlock</th><th>Deskripsi</th><th></th></tr></thead><tbody>
+        ${spells.map((s) => `<tr data-id="${esc(s._id)}"><td>${esc(s._id)}</td>
+          <td><input class="form-control form-control-sm" data-f="nama_spell" value="${esc(s.nama_spell)}"></td>
+          <td style="width:120px"><input class="form-control form-control-sm" data-f="cooldown_detik" type="number" min="0" value="${s.cooldown_detik}"></td>
+          <td style="width:120px"><input class="form-control form-control-sm" data-f="level_unlock" type="number" min="1" value="${s.level_unlock}"></td>
+          <td class="small text-secondary">${esc(s.deskripsi || '')}</td>${tombol}</tr>`).join('')}</tbody></table></div>`;
+    },
+    emblem() {
+      const atr = (e) => (e.atribut || []).map((a) => esc(a.nama) + ' +' + a.nilai + (a.persen ? '%' : '')).join(', ') || '-';
+      return `<div class="alert alert-info small">Emblem terdiri dari 7 set (Common dan 6 role). Atribut dasar tiap set ditampilkan di bawah; ubah atribut langsung di koleksi <code>emblem</code>.</div>
+        <form id="form-emblem" class="row g-2 mb-3"><div class="col-md-5"><input class="form-control form-control-sm" name="nama_emblem" placeholder="Nama emblem baru" required maxlength="40"></div><div class="col-md-2"><button class="btn btn-info btn-sm w-100">Tambah</button></div></form>
+        <div class="table-responsive"><table class="table table-sm align-middle tabel-rapat"><thead><tr><th>ID</th><th>Emblem</th><th>Atribut dasar</th><th></th></tr></thead><tbody>
+        ${emblems.map((e) => `<tr data-id="${esc(e._id)}"><td>${esc(e._id)}</td><td><input class="form-control form-control-sm" data-f="nama_emblem" value="${esc(e.nama_emblem)}"></td><td class="small text-secondary">${atr(e)}</td>${tombol}</tr>`).join('')}</tbody></table></div>`;
+    },
     format() {
       return `<div class="alert alert-info small">Urutan ban dan pick setiap format disimpan di koleksi <code>draft_format</code>. Di sini kamu bisa mengaktifkan atau menonaktifkan format yang muncul di layar Setup.</div>
         <div class="table-responsive"><table class="table table-sm align-middle tabel-rapat"><thead><tr><th>Format</th><th>Kategori</th><th>Ban</th><th>Pick</th><th>Detik/giliran</th><th>Urutan</th><th>Aktif</th></tr></thead><tbody>
@@ -497,15 +547,14 @@ async function admin() {
   function sederhana(koleksi, field, data) {
     return `<form id="form-${koleksi}" class="row g-2 mb-3"><div class="col-md-5"><input class="form-control form-control-sm" name="${field}" placeholder="Nama baru" required maxlength="40"></div><div class="col-md-2"><button class="btn btn-info btn-sm w-100">Tambah</button></div></form>
       <table class="table table-sm align-middle tabel-rapat"><thead><tr><th>ID</th><th>Nama</th><th></th></tr></thead><tbody>
-      ${data.map((d) => `<tr data-id="${esc(d._id)}"><td>${esc(d._id)}</td><td><input class="form-control form-control-sm" data-f="${field}" value="${esc(d[field])}"></td>
-        <td class="text-nowrap"><button class="btn btn-sm btn-outline-info" data-aksi="simpan">Simpan</button> <button class="btn btn-sm btn-outline-danger" data-aksi="hapus">Hapus</button></td></tr>`).join('')}</tbody></table>`;
+      ${data.map((d) => `<tr data-id="${esc(d._id)}"><td>${esc(d._id)}</td><td><input class="form-control form-control-sm" data-f="${field}" value="${esc(d[field])}"></td>${tombol}</tr>`).join('')}</tbody></table>`;
   }
 
   async function segarkan(tab) { await admin(); $(`[data-a=${tab}]`).click(); }
 
   function pasang(tab) {
     const isi = $('#admin-isi'); isi.innerHTML = panel[tab]();
-    const koleksi = { hero: 'hero', role: 'role', server: 'server' }[tab];
+    const koleksi = { hero: 'hero', role: 'role', server: 'server', spell: 'spell', emblem: 'emblem' }[tab];
     const form = $('form', isi);
     if (form) form.addEventListener('submit', async (e) => {
       e.preventDefault();

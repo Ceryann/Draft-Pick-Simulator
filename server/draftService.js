@@ -3,7 +3,7 @@
  * Logika draft di sisi backend.
  * Backend sengaja tipis: urutan langkah dibaca dari draft_format, dan aturan hero/giliran ganda
  * ditegakkan oleh unique index (uq_match_hero, uq_match_turn) serta validator di MongoDB.
- * Pemeriksaan di file ini hanya untuk pesan galat yang ramah dan aturan tambahan (pemain/lane/skin).
+ * Pemeriksaan di file ini hanya untuk pesan galat yang ramah dan aturan tambahan (pemain/lane/skin/spell/emblem).
  */
 
 const LANES = ['EXP Lane', 'Jungle', 'Mid Lane', 'Gold Lane', 'Roam'];
@@ -113,6 +113,16 @@ async function lakukanAksi(idMatch, body) {
         const punya = await c('punya_skin').findOne({ id_player: pemain._id, id_skin: skin._id });
         if (!punya) throw new AppError(422, pemain.nickname + ' belum memiliki skin tersebut.');
         doc.id_skin = skin._id;
+      }
+
+      // Battle setup: spell dan emblem bersifat opsional, tetapi kalau diisi harus ada di koleksinya.
+      if (body.id_spell) {
+        if (!await c('spell').countDocuments({ _id: body.id_spell }, { limit: 1 })) throw new AppError(422, 'Battle spell tidak ditemukan.');
+        doc.id_spell = body.id_spell;
+      }
+      if (body.id_emblem) {
+        if (!await c('emblem').countDocuments({ _id: body.id_emblem }, { limit: 1 })) throw new AppError(422, 'Emblem tidak ditemukan.');
+        doc.id_emblem = body.id_emblem;
       }
     }
   }

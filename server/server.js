@@ -22,15 +22,20 @@ const MASTER = {
   role: { prefix: 'R', lebar: 2, field: ['nama_role'], anak: [['hero_role', 'id_role']] },
   server: { prefix: 'S', lebar: 2, field: ['nama_server'], anak: [['player', 'id_server']] },
   hero_skin: { prefix: 'SK', lebar: 4, field: ['id_hero', 'nama_skin', 'tier', 'harga_diamond'], anak: [['punya_skin', 'id_skin'], ['draft_action', 'id_skin']] },
+  spell: { prefix: 'SP', lebar: 2, field: ['nama_spell', 'cooldown_detik', 'level_unlock', 'deskripsi'], anak: [['draft_action', 'id_spell']] },
+  emblem: { prefix: 'E', lebar: 2, field: ['nama_emblem'], anak: [['draft_action', 'id_emblem']] },
+  draft_format: { prefix: 'F', lebar: 2, field: ['aktif'], anak: [['match', 'id_format']] },
 };
-const ANGKA = ['harga_bp', 'harga_diamond'];
+const ANGKA = ['harga_bp', 'harga_diamond', 'cooldown_detik', 'level_unlock'];
 
 function ambilField(cfg, body) {
   const out = {};
   cfg.field.forEach((f) => {
     if (body[f] === undefined) return;
-    if (ANGKA.includes(f)) out[f] = Number(body[f]);
-    else if (f === 'aktif') out[f] = body[f] === true || body[f] === 'true';
+    if (ANGKA.includes(f)) {
+      if (body[f] === '' || body[f] === null) return; // kosong = tidak diisi (harga bersifat opsional)
+      out[f] = Number(body[f]);
+    } else if (f === 'aktif') out[f] = body[f] === true || body[f] === 'true';
     else out[f] = typeof body[f] === 'string' ? body[f].trim() : body[f];
   });
   return out;
@@ -44,8 +49,8 @@ async function main() {
   const c = (n) => db.collection(n);
 
   const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((x) => x.name);
-  if (!names.includes('draft_format') || !names.includes('v_draft_board')) {
-    console.error('Database "' + DB_NAME + '" belum diisi. Jalankan dulu: npm run seed');
+  if (!names.includes('draft_format') || !names.includes('v_draft_board') || !names.includes('spell') || !names.includes('emblem')) {
+    console.error('Database "' + DB_NAME + '" belum diisi atau belum diperbarui. Jalankan dulu: npm run seed');
     process.exit(1);
   }
 
@@ -60,6 +65,8 @@ async function main() {
   }));
   app.get('/api/roles', h(async (req, res) => res.json(await c('role').find().sort({ _id: 1 }).toArray())));
   app.get('/api/servers', h(async (req, res) => res.json(await c('server').find().sort({ _id: 1 }).toArray())));
+  app.get('/api/spells', h(async (req, res) => res.json(await c('spell').find().sort({ _id: 1 }).toArray())));
+  app.get('/api/emblems', h(async (req, res) => res.json(await c('emblem').find().sort({ _id: 1 }).toArray())));
   app.get('/api/lanes', (req, res) => res.json(svc.LANES));
 
   // F8: cari dan filter hero berdasarkan nama dan role
@@ -272,6 +279,19 @@ async function main() {
     ]).toArray());
   }));
 
+  // Pemakaian battle spell dan emblem pada pick
+  const pemakaian = (koleksi, field, label) => h(async (req, res) => {
+    res.json(await c('draft_action').aggregate([
+      { $match: { [field]: { $exists: true } } },
+      { $group: { _id: '$' + field, total: { $sum: 1 } } },
+      { $lookup: { from: koleksi, localField: '_id', foreignField: '_id', as: 'x' } }, { $unwind: '$x' },
+      { $project: { _id: 1, nama: '$x.' + label, total: 1 } },
+      { $sort: { total: -1, nama: 1 } }, { $limit: angka(req.query.limit, 12, 1, 50) },
+    ]).toArray());
+  });
+  app.get('/api/stats/spell', pemakaian('spell', 'id_spell', 'nama_spell'));
+  app.get('/api/stats/emblem', pemakaian('emblem', 'id_emblem', 'nama_emblem'));
+
   app.get('/api/stats/winrate', h(async (req, res) => {
     const min = angka(req.query.min, 10, 0, 100000);
     res.json(await c('v_hero_stats').find({ total_match: { $gte: Math.max(1, min) } }, { projection: { nama_hero: 1, total_match: 1, total_menang: 1, win_rate: 1, avg_mmr: 1, total_ban: 1, total_pick: 1 } })
@@ -306,6 +326,8 @@ async function main() {
     uq_hero_nama: 'Nama hero sudah ada.',
     uq_role_nama: 'Nama role sudah ada.',
     uq_server_nama: 'Nama server sudah ada.',
+    uq_spell_nama: 'Nama battle spell sudah ada.',
+    uq_emblem_nama: 'Nama emblem sudah ada.',
   };
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {

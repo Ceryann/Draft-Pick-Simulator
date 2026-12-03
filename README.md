@@ -1,11 +1,12 @@
 # Draft Pick Simulator (Mobile Legends)
 
 Proyek mata kuliah Basis Data. Aplikasi web untuk mensimulasikan ban dan pick hero Mobile Legends,
-dengan seluruh data disimpan dan diolah di **MongoDB** (13 koleksi = 13 tabel di ERD).
+dengan seluruh data disimpan dan diolah di **MongoDB** (15 koleksi).
 
 Sebelum sesi draft dimulai, pengguna **memilih format pertandingan** (Ranked Legend, Ranked Mythic,
 Tournament, Scrim Latihan). Urutan ban dan pick tiap format disimpan sebagai data di koleksi
 `draft_format`, bukan ditulis di kode program, jadi format baru cukup ditambah sebagai dokumen baru.
+Saat pick, pemain juga memilih **battle spell** dan **emblem** (koleksi `spell` dan `emblem`).
 
 ## Kebutuhan
 
@@ -18,7 +19,7 @@ Tournament, Scrim Latihan). Urutan ban dan pick tiap format disimpan sebagai dat
 ```bash
 npm install            # pasang express dan driver mongodb
 cp .env.example .env   # lalu sesuaikan isinya bila perlu (Windows: copy .env.example .env)
-npm run seed           # buat koleksi, validator, index, view, dan data contoh (bisa diulang dari nol)
+npm run seed           # buat koleksi, validator, index, view, dan data (bisa diulang dari nol)
 npm start              # buka http://localhost:3000
 ```
 
@@ -27,6 +28,9 @@ Untuk mencoba query dan bukti index tanpa aplikasi:
 ```bash
 npm run queries        # menjalankan db/draft_pick_queries.js
 ```
+
+Database lama perlu di-seed ulang (`npm run seed`) karena skema berubah: ada koleksi `spell` dan `emblem`,
+field `id_spell` dan `id_emblem` di `draft_action`, serta `harga_bp` dan `harga_diamond` menjadi opsional.
 
 ## Konfigurasi (.env)
 
@@ -51,11 +55,39 @@ Semua perintah di atas membaca file `.env` di folder proyek, tanpa flag tambahan
 scripts/mongosh.js         pembungkus: memuat .env lalu menjalankan mongosh
 server/loadEnv.js          pemuat .env tanpa dependensi
 db/draft_pick_mongo.js     skema, validator $jsonSchema, unique index, view, seed
-db/draft_pick_queries.js   contoh CRUD, operator, aggregation C1-C9, view, explain(), cekReferensi(), lakukanAksi()
+db/draft_pick_queries.js   contoh CRUD, operator, aggregation C1-C10, view, explain(), cekReferensi(), lakukanAksi()
 server/server.js           endpoint Express (master, match, draft, riwayat, statistik)
 server/draftService.js     logika draft: langkah berikutnya, undo, tutup match
 public/                    antarmuka (HTML + Bootstrap + JavaScript biasa)
 ```
+
+## Koleksi
+
+| Koleksi | Isi |
+| --- | --- |
+| `hero`, `role`, `hero_role` | 133 hero Mobile Legends, 6 role, dan role Utama/Sekunder tiap hero |
+| `hero_skin`, `punya_skin` | Skin hero dan kepemilikan skin pemain |
+| `spell` | 12 battle spell: cooldown, level unlock, dan deskripsi efek |
+| `emblem` | 7 set emblem (Common, Tank, Assassin, Mage, Fighter, Support, Marksman) beserta atribut dasar |
+| `server`, `player`, `player_backup`, `player_hero_stat` | Server, pemain, dan statistik pemain per hero |
+| `draft_format`, `match`, `team`, `draft_action` | Format, match, tim, dan tiap langkah ban/pick |
+
+## Sumber data
+
+Halaman resmi `mobilelegends.com/hero` dirender lewat JavaScript, sehingga isinya tidak bisa dibaca
+otomatis. Data diambil dari sumber lain yang bisa dibaca:
+
+- **Hero dan role**: daftar hero Joytify (123 hero, 2016-2023), esports.gg dan VCGamers (2024-2025),
+  Playnews (Sora, Marcel, Hirara). Total 133 hero sampai Hirara (Juni 2026). Role Utama adalah role pertama
+  di sumber, Sekunder adalah role kedua. Sumbernya situs panduan, bukan data resmi Moonton, sehingga
+  sebagian role bisa berbeda dari tampilan di dalam game. Koreksi lewat halaman Admin.
+- **Battle spell dan emblem**: mlbbhub.com (patch 2.1.90). Talent emblem belum dimasukkan.
+- **Skin**: hanya 5 skin Legend yang terverifikasi (Conqueror Gord, Obsidian Blade Alucard, Cosmic Gleam Gusion,
+  Infernal Blaze Valir, King of Hell Franco). Daftar skin lengkap tidak tersedia dari sumber yang bisa dibaca;
+  tambahkan lewat `POST /api/master/hero_skin`.
+- **Harga hero (BP) dan harga skin (diamond)**: tidak diisi karena sumber saling bertentangan. Field ini opsional.
+- Nama pemain, nama tim, dan match contoh adalah data buatan sendiri. Hero Collie (hero ke-134) belum
+  dimasukkan karena belum rilis di server utama pada sumber yang dipakai.
 
 ## Format pertandingan bawaan (data contoh, bisa diubah)
 
@@ -76,17 +108,20 @@ dengan mengedit bagian `FORMAT` di `db/draft_pick_mongo.js` lalu menjalankan `np
 | Satu hero hanya sekali per match (ban atau pick) | unique index `uq_match_hero` |
 | Nomor giliran tidak boleh ganda | unique index `uq_match_turn` |
 | Satu Blue dan satu Red per match | unique index `uq_match_sisi` |
+| Nama hero, role, server, spell, emblem, dan format tidak boleh ganda | unique index `uq_*_nama` |
 | Timeout tanpa hero; Selesai wajib hero; pick wajib lane dan pemain | validator `$jsonSchema` + `$or` |
+| Skin, battle spell, dan emblem hanya untuk PICK | validator `$or` |
 | `total_menang` tidak melebihi `total_match_hero` | validator `$expr` |
 | Jumlah langkah format = total ban + total pick | validator `$expr` |
 | Referensi antar koleksi | `cekReferensi()` (pengganti foreign key) |
 
 ## Fitur
 
-Pilih format, setup tim dan pemain, giliran draft dengan timer dan Timeout otomatis, batalkan langkah
-terakhir, pencarian dan filter hero, ringkasan dan tutup match, riwayat dengan filter tanggal dan format,
-detail match, profil pemain, statistik (ban, pick, win rate, per lane, per bulan, durasi), dan halaman
-Admin untuk hero, role, server, dan format.
+Pilih format, setup tim dan pemain, giliran draft dengan timer dan Timeout otomatis (pick dilengkapi pilihan
+skin, battle spell, dan emblem), batalkan langkah terakhir, pencarian dan filter hero, ringkasan dan tutup match,
+riwayat dengan filter tanggal dan format, detail match, profil pemain, statistik (ban, pick, battle spell,
+emblem, win rate, per lane, per bulan, durasi), dan halaman Admin untuk hero, role, server, battle spell,
+emblem, dan format.
 
 ## Catatan
 
@@ -94,4 +129,3 @@ Admin untuk hero, role, server, dan format.
   Jalankan `npm run seed` dan `npm run queries` lebih dulu dan perhatikan galat apa pun.
 - Statistik win rate dan MMR berasal dari `player_hero_stat`. Seed memakai angka contoh, dan statistik
   bertambah saat match ditutup dengan pemenang dicatat.
-- Nama hero, harga, skin, dan pemain di seed adalah data contoh, bukan data resmi Mobile Legends.

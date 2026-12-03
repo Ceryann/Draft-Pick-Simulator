@@ -10,7 +10,7 @@
  *   Fungsi  : cekReferensi(), lakukanAksi(), batalkanAksiTerakhir(), tutupMatch()
  *   A1-A4   : find, findOne, insert/update/replace/bulkWrite/delete (A4 memakai koleksi hero_demo)
  *   B1-B4   : operator query dan paginasi
- *   C1-C9   : aggregation pipeline
+ *   C1-C10  : aggregation pipeline
  *   D1-D3   : view
  *   E1-E2   : index dan explain()
  */
@@ -28,7 +28,8 @@ const JUDUL = (t) => print("\n=== " + t + " ===");
 const REFERENSI = [
   ["draft_action", "id_skin", "hero_skin"], ["draft_action", "id_player", "player"],
   ["draft_action", "id_hero", "hero"], ["draft_action", "id_match", "match"],
-  ["draft_action", "id_team", "team"], ["hero_role", "id_hero", "hero"],
+  ["draft_action", "id_team", "team"], ["draft_action", "id_spell", "spell"],
+  ["draft_action", "id_emblem", "emblem"], ["hero_role", "id_hero", "hero"],
   ["hero_role", "id_role", "role"], ["hero_skin", "id_hero", "hero"],
   ["match", "id_format", "draft_format"], ["player", "id_server", "server"],
   ["player_hero_stat", "id_hero", "hero"], ["player_hero_stat", "id_player", "player"],
@@ -83,6 +84,8 @@ function lakukanAksi(idMatch, a) {
     if (langkah.tipe === "PICK") {
       doc.id_player = a.id_player; doc.lane = a.lane;
       if (a.id_skin) doc.id_skin = a.id_skin;
+      if (a.id_spell) doc.id_spell = a.id_spell;
+      if (a.id_emblem) doc.id_emblem = a.id_emblem;
     }
   }
   D.draft_action.insertOne(doc); // error 11000 (unique) atau 121 (validator) jika melanggar aturan
@@ -116,8 +119,8 @@ function tutupMatch(idMatch, pemenang) {
 JUDUL("A1. find + operator $in, $regex, $or (daftar dan pencarian hero)");
 printjson(D.hero.find(
   { $or: [{ nama_hero: { $regex: "^a", $options: "i" } }, { _id: { $in: ["H001", "H002"] } }] },
-  { nama_hero: 1, harga_bp: 1 }
-).sort({ nama_hero: 1 }).toArray());
+  { nama_hero: 1 }
+).sort({ nama_hero: 1 }).limit(12).toArray());
 
 JUDUL("A2. findOne: format pertandingan Tournament dan 3 langkah pertamanya");
 const fmt = D.draft_format.findOne({ nama_format: "Tournament" }, { nama_format: 1, durasi_giliran_detik: 1, urutan: { $slice: 3 } });
@@ -236,10 +239,13 @@ printjson(D.draft_action.aggregate([
   },
 ]).toArray());
 
-JUDUL("C8. Sebaran harga hero: $bucket");
-printjson(D.hero.aggregate([
-  { $bucket: { groupBy: "$harga_bp", boundaries: [0, 10000, 20000, 30000, 40000], default: "lainnya", output: { jumlah: { $sum: 1 }, contoh: { $push: "$nama_hero" } } } },
-  { $project: { jumlah: 1, contoh: { $slice: ["$contoh", 3] } } },
+JUDUL("C8. Sebaran hero per role utama: $match, $group, $lookup");
+printjson(D.hero_role.aggregate([
+  { $match: { jenis_role: "Utama" } },
+  { $group: { _id: "$id_role", jumlah: { $sum: 1 } } },
+  { $lookup: { from: "role", localField: "_id", foreignField: "_id", as: "r" } },
+  { $project: { _id: 0, role: { $first: "$r.nama_role" }, jumlah: 1 } },
+  { $sort: { jumlah: -1 } },
 ]).toArray());
 
 JUDUL("C9. Hero andalan pemain (MMR di atas batas): $lookup dengan pipeline dan let");
@@ -260,11 +266,25 @@ printjson(D.player.aggregate([
   { $project: { nickname: 1, andalan: 1 } },
 ]).toArray());
 
+JUDUL("C10. Battle spell dan emblem yang paling sering dipakai: $group + $lookup");
+[["spell", "id_spell", "nama_spell"], ["emblem", "id_emblem", "nama_emblem"]].forEach(([koleksi, field, label]) => {
+  print("-- " + koleksi);
+  printjson(D.draft_action.aggregate([
+    { $match: { [field]: { $exists: true } } },
+    { $group: { _id: "$" + field, total: { $sum: 1 } } },
+    { $lookup: { from: koleksi, localField: "_id", foreignField: "_id", as: "x" } },
+    { $unwind: "$x" },
+    { $project: { _id: 0, nama: "$x." + label, total: 1 } },
+    { $sort: { total: -1, nama: 1 } },
+    { $limit: 5 },
+  ]).toArray());
+});
+
 // =====================================================================
 // D. VIEW
 // =====================================================================
-JUDUL("D1. v_draft_board: papan draft match M003");
-printjson(D.v_draft_board.find({ id_match: "M003" }, { _id: 0, turn_number: 1, sisi: 1, tipe_aksi: 1, hero: 1, pemain: 1, lane: 1 }).limit(8).toArray());
+JUDUL("D1. v_draft_board: papan draft match M003 (termasuk spell dan emblem)");
+printjson(D.v_draft_board.find({ id_match: "M003" }, { _id: 0, turn_number: 1, sisi: 1, tipe_aksi: 1, hero: 1, pemain: 1, lane: 1, spell: 1, emblem: 1 }).sort({ turn_number: 1 }).skip(6).limit(6).toArray());
 
 JUDUL("D2. v_hero_stats: 5 hero dengan ban terbanyak");
 printjson(D.v_hero_stats.find({}, { nama_hero: 1, total_ban: 1, total_pick: 1, win_rate: 1 }).sort({ total_ban: -1 }).limit(5).toArray());
@@ -303,6 +323,12 @@ try {
   print("TIDAK SEHARUSNYA SAMPAI SINI");
 } catch (e) {
   print("PICK tanpa lane/pemain ditolak validator: kode " + e.code);
+}
+try {
+  D.draft_action.insertOne({ _id: "A99997", id_match: "M001", id_team: "T0001", turn_number: 97, tipe_aksi: "BAN", status: "Selesai", id_hero: "H021", id_spell: "SP10", durasi_detik: 1, waktu_aksi: new Date() });
+  print("TIDAK SEHARUSNYA SAMPAI SINI");
+} catch (e) {
+  print("BAN dengan battle spell ditolak validator: kode " + e.code);
 }
 
 JUDUL("Pemeriksaan referensi");
