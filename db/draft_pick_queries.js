@@ -86,12 +86,15 @@ function lakukanAksi(idMatch, a) {
     _id: idBerikut("draft_action", "A", 5), id_match: idMatch, id_team: tim._id,
     turn_number: langkah.turn, tipe_aksi: langkah.tipe,
     status: a.timeout ? "Timeout" : "Selesai",
-    durasi_detik: a.durasi_detik || 0, waktu_aksi: new Date(),
+    waktu_aksi: new Date(),
   };
+  if (m.mode !== "Replay") doc.durasi_detik = a.durasi_detik || 0; // replay tidak punya timer
   if (!a.timeout) {
     doc.id_hero = a.id_hero;
     if (langkah.tipe === "PICK") {
-      doc.id_player = a.id_player; doc.lane = a.lane;
+      // Pemain dan lane boleh menyusul (diisi setelah draft selesai)
+      if (a.id_player) doc.id_player = a.id_player;
+      if (a.lane) doc.lane = a.lane;
       if (a.id_skin) doc.id_skin = a.id_skin;
       if (a.id_spell) doc.id_spell = a.id_spell;
       if (a.id_emblem) doc.id_emblem = a.id_emblem;
@@ -111,13 +114,17 @@ function batalkanAksiTerakhir(idMatch) {
   return terakhir;
 }
 
-// Tutup match: hitung durasi_draft dengan $group, isi pemenang bila dicatat
+// Tutup match: hitung durasi_draft dengan $group (hanya match Live), isi pemenang bila dicatat
 function tutupMatch(idMatch, pemenang) {
-  const total = D.draft_action.aggregate([
-    { $match: { id_match: idMatch } },
-    { $group: { _id: null, detik: { $sum: "$durasi_detik" } } },
-  ]).toArray()[0];
-  const set = { status: "Selesai", durasi_draft_detik: total ? total.detik : 0 };
+  const m = D.match.findOne({ _id: idMatch });
+  const set = { status: "Selesai" };
+  if (m && m.mode !== "Replay") {
+    const total = D.draft_action.aggregate([
+      { $match: { id_match: idMatch } },
+      { $group: { _id: null, detik: { $sum: "$durasi_detik" } } },
+    ]).toArray()[0];
+    set.durasi_draft_detik = total ? total.detik : 0;
+  }
   if (pemenang) set.pemenang = pemenang;
   return D.match.updateOne({ _id: idMatch }, { $set: set });
 }
@@ -347,10 +354,11 @@ try {
   else print("Ditolak seperti yang diharapkan: kode " + e.code + " (" + (e.message.match(/index: (\w+)/) || [])[1] + ")");
 }
 try {
-  D.draft_action.insertOne({ _id: "A99998", id_match: "M001", id_team: "T0001", turn_number: 98, tipe_aksi: "PICK", status: "Selesai", id_hero: "H020", waktu_aksi: new Date() });
+  // Skin adalah milik pemain: PICK dengan skin tetapi tanpa pemain ditolak validator
+  D.draft_action.insertOne({ _id: "A99998", id_match: "M001", id_team: "T0001", turn_number: 98, tipe_aksi: "PICK", status: "Selesai", id_hero: "H020", id_skin: "SK001", waktu_aksi: new Date() });
   print("TIDAK SEHARUSNYA SAMPAI SINI");
 } catch (e) {
-  print("PICK tanpa lane/pemain ditolak validator: kode " + e.code);
+  print("PICK dengan skin tanpa pemain ditolak validator: kode " + e.code);
 }
 try {
   D.draft_action.insertOne({ _id: "A99997", id_match: "M001", id_team: "T0001", turn_number: 97, tipe_aksi: "BAN", status: "Selesai", id_hero: "H021", id_spell: "SP10", durasi_detik: 1, waktu_aksi: new Date() });

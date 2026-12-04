@@ -249,7 +249,9 @@ async function main() {
     const dari = tanggal(req.query.dari), sampai = tanggal(req.query.sampai, true);
     if (dari || sampai) filter.tanggal_match = Object.assign(dari ? { $gte: dari } : {}, sampai ? { $lte: sampai } : {});
     if (req.query.id_format) filter.id_format = req.query.id_format;
-    if (req.query.status) filter.status = req.query.status;
+    if (['Terjadwal', 'Berlangsung', 'Selesai'].includes(req.query.status)) filter.status = req.query.status;
+    if (['Live', 'Replay'].includes(req.query.mode)) filter.mode = req.query.mode;
+    if (req.query.id_turnamen) filter.id_turnamen = req.query.id_turnamen;
     const limit = angka(req.query.limit, 10, 1, 50), halaman = angka(req.query.halaman, 1, 1, 100000);
     const [r] = await c('match').aggregate([
       { $match: filter }, { $sort: { tanggal_match: -1 } },
@@ -259,7 +261,8 @@ async function main() {
             { $skip: (halaman - 1) * limit }, { $limit: limit },
             { $lookup: { from: 'draft_format', localField: 'id_format', foreignField: '_id', as: 'f' } },
             { $lookup: { from: 'team', localField: '_id', foreignField: 'id_match', as: 't' } },
-            { $project: { id_format: 1, tanggal_match: 1, status: 1, pemenang: 1, durasi_draft_detik: 1, format: { $first: '$f.nama_format' }, tim: { $map: { input: '$t', as: 'x', in: { warna: '$$x.warna_aksi', nama: '$$x.nama_tim' } } } } },
+            { $lookup: { from: 'turnamen', localField: 'id_turnamen', foreignField: '_id', as: 'tr' } },
+            { $project: { id_format: 1, tanggal_match: 1, status: 1, pemenang: 1, durasi_draft_detik: 1, mode: 1, tahap: 1, game_ke: 1, id_turnamen: 1, turnamen: { $first: '$tr.nama_turnamen' }, format: { $first: '$f.nama_format' }, tim: { $map: { input: '$t', as: 'x', in: { warna: '$$x.warna_aksi', nama: '$$x.nama_tim' } } } } },
           ],
           total: [{ $count: 'n' }],
         },
@@ -278,6 +281,9 @@ async function main() {
 
   app.get('/api/matches/:id/state', h(async (req, res) => res.json(await svc.getState(req.params.id))));
   app.post('/api/matches/:id/actions', h(async (req, res) => res.status(201).json(await svc.lakukanAksi(req.params.id, req.body))));
+  app.put('/api/matches/:id/actions/:turn', h(async (req, res) => res.json(await svc.ubahAksi(req.params.id, req.params.turn, req.body))));
+  app.post('/api/matches/:id/start', h(async (req, res) => res.json(await svc.mulaiMatch(req.params.id))));
+  app.delete('/api/matches/:id', h(async (req, res) => res.json(await svc.batalkanJadwal(req.params.id))));
   app.delete('/api/matches/:id/actions/last', h(async (req, res) => res.json(await svc.batalkanAksiTerakhir(req.params.id))));
   app.post('/api/matches/:id/finish', h(async (req, res) => res.json(await svc.tutupMatch(req.params.id, req.body.pemenang || null))));
 
@@ -337,8 +343,9 @@ async function main() {
 
   app.get('/api/stats/durasi', h(async (req, res) => {
     res.json(await c('draft_action').aggregate([
-      { $match: { status: 'Selesai' } },
+      { $match: { status: 'Selesai', durasi_detik: { $exists: true } } },
       { $lookup: { from: 'match', localField: 'id_match', foreignField: '_id', as: 'm' } }, { $unwind: '$m' },
+      { $match: { 'm.mode': { $ne: 'Replay' } } }, // durasi hanya bermakna untuk draft Live
       { $group: { _id: '$m.id_format', rata2: { $avg: '$durasi_detik' }, tercepat: { $min: '$durasi_detik' }, terlama: { $max: '$durasi_detik' } } },
       { $lookup: { from: 'draft_format', localField: '_id', foreignField: '_id', as: 'f' } },
       { $project: { _id: 1, format: { $first: '$f.nama_format' }, rata2: { $round: ['$rata2', 1] }, tercepat: 1, terlama: 1 } },

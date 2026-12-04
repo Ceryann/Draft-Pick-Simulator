@@ -269,27 +269,26 @@ buatKoleksi(
   },
   ["id_match", "id_team", "turn_number", "tipe_aksi", "status", "waktu_aksi"],
   [
-    // Timeout: tanpa hero. Selesai: wajib hero; PICK wajib lane dan pemain.
+    // Timeout: tanpa hero. Selesai: wajib hero. Pemain, lane, skin, spell, dan emblem pada PICK
+    // boleh menyusul: saat live, analis lebih dulu mencatat hero dan melengkapinya setelah draft.
     {
       $or: [
         { status: "Timeout", id_hero: { $exists: false } },
-        {
-          status: "Selesai",
-          id_hero: { $exists: true },
-          $or: [
-            { tipe_aksi: "BAN" },
-            { tipe_aksi: "PICK", lane: { $exists: true }, id_player: { $exists: true } },
-          ],
-        },
+        { status: "Selesai", id_hero: { $exists: true } },
       ],
     },
-    // Skin, battle spell, dan emblem hanya untuk PICK
+    // Pemain, lane, skin, battle spell, dan emblem hanya untuk PICK
     {
       $or: [
-        { id_skin: { $exists: false }, id_spell: { $exists: false }, id_emblem: { $exists: false } },
+        {
+          id_player: { $exists: false }, lane: { $exists: false },
+          id_skin: { $exists: false }, id_spell: { $exists: false }, id_emblem: { $exists: false },
+        },
         { tipe_aksi: "PICK" },
       ],
     },
+    // Skin adalah milik pemain, jadi skin hanya boleh diisi bila pemainnya sudah diisi
+    { $or: [{ id_skin: { $exists: false } }, { id_player: { $exists: true } }] },
   ]
 );
 
@@ -585,6 +584,7 @@ D.createView("v_hero_stats", "hero", [
 D.createView("v_match_lengkap", "match", [
   { $lookup: { from: "draft_format", localField: "id_format", foreignField: "_id", as: "format" } },
   { $lookup: { from: "team", localField: "_id", foreignField: "id_match", as: "tim" } },
+  { $lookup: { from: "turnamen", localField: "id_turnamen", foreignField: "_id", as: "turnamen" } },
   {
     $lookup: {
       from: "draft_action", let: { mid: "$_id" },
@@ -598,7 +598,7 @@ D.createView("v_match_lengkap", "match", [
       as: "langkah",
     },
   },
-  { $addFields: { format: { $first: "$format" } } },
+  { $addFields: { format: { $first: "$format" }, turnamen: { $first: "$turnamen" } } },
   { $project: { "format.urutan": 0 } },
 ]);
 

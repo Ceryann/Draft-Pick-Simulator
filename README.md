@@ -10,6 +10,9 @@ Saat pick, pemain juga memilih **battle spell** dan **emblem** (koleksi `spell` 
 
 Untuk analis turnamen, **tim dan roster dibuat sekali** (halaman Tim & Roster, bisa tempel banyak nama sekaligus)
 dan dikelompokkan dalam **turnamen**. Pemain tidak perlu dimasukkan satu per satu untuk tiap match.
+Tiap match punya **mode**: **Live** (draft sedang berlangsung, timer dan durasi dicatat, cukup memilih hero) atau
+**Replay** (pertandingan yang sudah lewat, tanpa timer, tanggal diisi manual). Match Live juga bisa **Terjadwal**
+lebih dulu. Detail pick (pemain, lane, spell, emblem, skin) boleh dilengkapi belakangan di halaman **Lengkapi pick**.
 
 ## Kebutuhan
 
@@ -32,7 +35,7 @@ Untuk mencoba query dan bukti index tanpa aplikasi:
 npm run queries        # menjalankan db/draft_pick_queries.js
 ```
 
-Tes logika tim dan roster (tanpa MongoDB, memakai database tiruan di `test/`):
+Tes logika tim, roster, dan draft (tanpa MongoDB, memakai database tiruan di `test/`):
 
 ```bash
 npm test
@@ -53,6 +56,8 @@ Database lama perlu di-seed ulang (`npm run seed`) karena skema berubah: ada kol
 field `id_spell` dan `id_emblem` di `draft_action`, serta `harga_bp` dan `harga_diamond` menjadi opsional.
 Perubahan terbaru: koleksi `turnamen` dan `tim_master`, field `id_tim` dan `aktif` di `player` (rank, server, dan
 lane utama menjadi opsional), serta `mode`, `id_turnamen`, `tahap`, `game_ke` di `match` dan `id_tim_master` di `team`.
+Tahap 2 melonggarkan validator `draft_action` (pick tidak lagi wajib pemain dan lane) dan menambah turnamen ke view
+`v_match_lengkap`, jadi **seed ulang** (`npm run seed`) juga perlu bila database dibuat sebelum tahap ini.
 
 ## Konfigurasi (.env)
 
@@ -80,7 +85,7 @@ db/draft_pick_mongo.js     skema, validator $jsonSchema, unique index, view, see
 db/bersihkan_log.js        mengosongkan data transaksi, data master tetap
 db/draft_pick_queries.js   contoh CRUD, operator, aggregation C1-C11, view, explain(), cekReferensi(), lakukanAksi()
 server/server.js           endpoint Express (master, match, draft, riwayat, statistik)
-server/draftService.js     logika draft: langkah berikutnya, undo, tutup match
+server/draftService.js     match (Live/Replay/Terjadwal), langkah draft, lengkapi pick, undo, tutup match
 server/timService.js       turnamen, tim permanen, roster (termasuk tempel banyak pemain)
 test/                      tes node:test dan database tiruan dalam memori
 public/                    antarmuka (HTML + Bootstrap + JavaScript biasa)
@@ -141,8 +146,9 @@ dengan mengedit bagian `FORMAT` di `db/draft_pick_mongo.js` lalu menjalankan `np
 | Nickname tidak boleh ganda di dalam satu tim | unique index `uq_player_tim_nickname` |
 | Tanggal selesai turnamen tidak sebelum tanggal mulai | validator `$or` + `$expr` |
 | Mode match hanya Live atau Replay; status Terjadwal, Berlangsung, atau Selesai | validator `$jsonSchema` (`enum`) |
-| Timeout tanpa hero; Selesai wajib hero; pick wajib lane dan pemain | validator `$jsonSchema` + `$or` |
-| Skin, battle spell, dan emblem hanya untuk PICK | validator `$or` |
+| Timeout tanpa hero; Selesai wajib hero. Pick boleh hanya berisi hero (pemain dan lane menyusul) | validator `$jsonSchema` + `$or` |
+| Pemain, lane, skin, battle spell, dan emblem hanya untuk PICK | validator `$or` |
+| Skin hanya bila pemainnya sudah diisi | validator `$or` |
 | `total_menang` tidak melebihi `total_match_hero` | validator `$expr` |
 | Jumlah langkah format = total ban + total pick | validator `$expr` |
 | Referensi antar koleksi | `cekReferensi()` (pengganti foreign key) |
@@ -152,9 +158,10 @@ dengan mengedit bagian `FORMAT` di `db/draft_pick_mongo.js` lalu menjalankan `np
 
 ## Fitur
 
-Pilih format, setup tim dan pemain, giliran draft dengan timer dan Timeout otomatis (pick dilengkapi pilihan
-skin, battle spell, dan emblem), batalkan langkah terakhir, pencarian dan filter hero, ringkasan dan tutup match,
-riwayat dengan filter tanggal dan format, detail match, profil pemain, statistik (ban, pick, battle spell,
+Match baru (mode Live atau Replay, turnamen, tahap, game ke-, format, tim Blue dan Red dari daftar tim), giliran
+draft (Live: timer dan Timeout otomatis, hanya hero; Replay: tanpa timer, detail pick boleh langsung diisi), halaman
+Lengkapi pick, batalkan langkah terakhir, pencarian dan filter hero, ringkasan dan tutup match, riwayat dengan filter
+tanggal, format, mode, dan status, detail match, profil pemain, statistik (ban, pick, battle spell,
 emblem, win rate, per lane, per bulan, durasi), dan halaman Admin untuk hero, role, server, battle spell,
 emblem, dan format.
 
@@ -163,6 +170,15 @@ dan hanya petunjuk (lane yang dimainkan tetap dipilih saat pick). Baris yang sal
 ditampilkan beserta alasannya. Pemain pengganti ditambah lewat form satu pemain. Pemain atau tim yang sudah
 punya riwayat tidak dihapus, hanya dinonaktifkan. **Turnamen**: nama, format bawaan, dan tanggal (opsional).
 
+**Alur match**: (1) pilih mode, turnamen (opsional), tahap, game ke-, format, dan tim; roster otomatis mengikuti tim.
+(2) Live: **Mulai Sekarang**, atau **Simpan sebagai terjadwal** lalu **Mulai** saat pertandingan dimulai (waktu mulai
+diganti waktu sebenarnya). Replay: isi tanggal pertandingan. (3) Pilih hero tiap giliran; tiap langkah langsung
+tersimpan. (4) Lengkapi pick: pemain (dari roster tim), lane (tidak boleh sama dalam satu tim), skin (harus milik
+pemain), battle spell, emblem; bisa juga setelah match ditutup. (5) Tutup match dan catat pemenang; statistik
+pemain-hero dihitung dari pick yang pemainnya terisi, dan ikut disesuaikan bila pick dilengkapi atau diubah setelahnya.
+**Durasi** draft dan durasi per giliran hanya dicatat untuk match Live; match Replay tidak punya durasi dan tidak
+masuk statistik durasi. Match Terjadwal bisa dibatalkan (dihapus) selama belum dimulai.
+
 ## Catatan
 
 - Skrip database dan logika backend sudah diuji dengan penguji tiruan, **belum dengan MongoDB sungguhan**.
@@ -170,6 +186,4 @@ punya riwayat tidak dihapus, hanya dinonaktifkan. **Turnamen**: nama, format baw
 - Statistik win rate dan MMR berasal dari `player_hero_stat`. Koleksi ini kosong pada awalnya dan terisi
   saat match ditutup dengan pemenang dicatat.
 - Setelah seed atau `npm run bersihkan`, koleksi `player` kosong. Isi roster lewat halaman Tim & Roster.
-- Setup match masih memakai pilihan pemain per sisi dari seluruh roster dan menulis nama tim sebagai teks.
-  Memilih tim dari daftar (roster otomatis ikut), mode Live/Replay, dan status Terjadwal belum dipasang di
-  layar Setup dan draft; skema sudah menyiapkan fieldnya.
+- Tahap berikutnya (analisis per tim, turnamen, dan pemain) belum dibuat. Autentikasi juga ditunda.

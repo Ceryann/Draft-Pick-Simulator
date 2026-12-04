@@ -5,7 +5,7 @@
  * uq_player_tim_nickname); pemeriksaan di sini hanya untuk pesan galat yang ramah.
  */
 
-const { AppError, LANES, idBerikut } = require('./draftService');
+const { AppError, LANES, idBerikut, parseTanggal } = require('./draftService');
 
 let db;
 const init = (d) => { db = d; };
@@ -285,12 +285,7 @@ async function hapusPemain(id) {
 // Tanggal "YYYY-MM-DD" (zona Asia/Jakarta). Tanggal yang tidak ada (mis. 31 Februari) ditolak.
 function tanggalOpsional(v, nama) {
   if (v === undefined || v === null || v === '') return null;
-  const s = String(v);
-  const d = new Date(s + 'T00:00:00+07:00');
-  const sama = /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(d.getTime())
-    && d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' }) === s;
-  if (!sama) throw new AppError(400, nama + ' harus berupa tanggal yang valid (YYYY-MM-DD).');
-  return d;
+  return parseTanggal(v, nama);
 }
 
 async function formatOpsional(v) {
