@@ -8,7 +8,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const warna = (s) => (s === 'BLUE' ? 'blue' : 'red');
 const fmtTgl = (d) => new Date(d).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fmtDurasi = (s) => (s == null ? '-' : Math.floor(s / 60) + 'm ' + (s % 60) + 'd');
-const PALET = ['#6366f1', '#0ea5e9', '#14b8a6', '#f59e0b', '#ec4899', '#8b5cf6', '#22c55e', '#f97316'];
+// Warna avatar hero: pasangan gradien yang selaras dengan tema aurora ungu
+const PALET = [
+  'linear-gradient(145deg,#818cf8,#4338ca)', 'linear-gradient(145deg,#38bdf8,#6366f1)', 'linear-gradient(145deg,#2dd4bf,#0f766e)', 'linear-gradient(145deg,#fbbf24,#c2410c)',
+  'linear-gradient(145deg,#f472b6,#a21caf)', 'linear-gradient(145deg,#a78bfa,#6d28d9)', 'linear-gradient(145deg,#4ade80,#047857)', 'linear-gradient(145deg,#fb923c,#be123c)',
+];
 const warnaHero = (nama) => PALET[[...String(nama)].reduce((a, c) => a + c.charCodeAt(0), 0) % PALET.length];
 // Keterangan tambahan satu pick: pemain, lane, skin, battle spell, emblem
 const infoPick = (a) => [a.pemain, a.lane, a.skin, a.spell, a.emblem && a.emblem + ' emblem'].filter(Boolean).map(esc).join(' · ');
@@ -380,7 +384,7 @@ async function draft(id) {
       return `<div class="col-md-6"><div class="papan bg-sisi-${warna(sisi)}"><h6 class="sisi-${warna(sisi)}">${esc(st.teams[sisi].nama_tim)} <span class="small">(${sisi})</span></h6>
         ${['BAN', 'PICK'].map((tipe) => `<div class="small text-secondary mt-2 mb-1">${tipe === 'BAN' ? 'Ban' : 'Pick'}</div>` + baris.filter((u) => u.tipe === tipe).map((u) => {
           const a = st.aksi.find((x) => x.turn_number === u.turn);
-          if (!a) return `<div class="slot"><span class="no">#${u.turn}</span><span class="text-secondary">${st.langkah_berikut && st.langkah_berikut.turn === u.turn ? 'giliran sekarang' : 'menunggu'}</span></div>`;
+          if (!a) { const sekarang = st.langkah_berikut && st.langkah_berikut.turn === u.turn; return `<div class="slot${sekarang ? ' aktif' : ''}"><span class="no">#${u.turn}</span><span>${sekarang ? 'giliran sekarang' : 'menunggu'}</span></div>`; }
           if (a.status === 'Timeout') return `<div class="slot terisi timeout"><span class="no">#${u.turn}</span>Timeout</div>`;
           const extra = tipe === 'PICK' ? `<span class="ms-auto small text-secondary">${infoPick(a)}</span>` : '';
           return `<div class="slot terisi ${tipe === 'BAN' ? 'ban' : ''}"><span class="no">#${u.turn}</span><b>${esc(a.hero)}</b>${extra}</div>`;
@@ -573,10 +577,10 @@ async function statistik() {
   const maksLane = Math.max(1, ...ring.per_lane.map((x) => x.n));
   $('#tab-statistik').innerHTML = `
     <div class="row g-3">
-      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>10 hero paling sering di-ban</h6>${bar(ban, '#ef4444', ban.length ? ban[0].total : 1)}</div></div></div>
-      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>10 hero paling sering di-pick</h6>${bar(pick, '#22c55e', pick.length ? pick[0].total : 1)}</div></div></div>
-      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Battle spell paling sering dipakai</h6>${bar(spl, '#0ea5e9', spl.length ? spl[0].total : 1, 'nama')}</div></div></div>
-      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Emblem paling sering dipakai</h6>${bar(emb, '#f59e0b', emb.length ? emb[0].total : 1, 'nama')}</div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>10 hero paling sering di-ban</h6>${bar(ban, 'linear-gradient(90deg,#be123c,#ff5470)', ban.length ? ban[0].total : 1)}</div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>10 hero paling sering di-pick</h6>${bar(pick, 'linear-gradient(90deg,#7c3aed,#c026d3)', pick.length ? pick[0].total : 1)}</div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Battle spell paling sering dipakai</h6>${bar(spl, 'linear-gradient(90deg,#4f46e5,#4cc2ff)', spl.length ? spl[0].total : 1, 'nama')}</div></div></div>
+      <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Emblem paling sering dipakai</h6>${bar(emb, 'linear-gradient(90deg,#c2410c,#fbbf24)', emb.length ? emb[0].total : 1, 'nama')}</div></div></div>
       <div class="col-md-6"><div class="card h-100"><div class="card-body"><h6>Win rate hero (min. 10 match)</h6>
         <div class="table-responsive"><table class="table table-sm tabel-rapat mb-0"><thead><tr><th>Hero</th><th>Match</th><th>Win rate</th><th>MMR rata-rata</th></tr></thead><tbody>
         ${wr.map((x) => `<tr><td>${esc(x.nama_hero)}</td><td>${x.total_match}</td><td><b>${x.win_rate}%</b></td><td>${x.avg_mmr}</td></tr>`).join('') || '<tr><td colspan="4" class="text-secondary">Belum ada data.</td></tr>'}</tbody></table></div></div></div></div>
