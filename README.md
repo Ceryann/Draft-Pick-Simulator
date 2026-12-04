@@ -1,12 +1,15 @@
 # Draft Pick Simulator (Mobile Legends)
 
 Proyek mata kuliah Basis Data. Aplikasi web untuk mensimulasikan ban dan pick hero Mobile Legends,
-dengan seluruh data disimpan dan diolah di **MongoDB** (15 koleksi).
+dengan seluruh data disimpan dan diolah di **MongoDB** (17 koleksi).
 
 Sebelum sesi draft dimulai, pengguna **memilih format pertandingan** (Ranked Legend, Ranked Mythic,
 Tournament, Scrim Latihan). Urutan ban dan pick tiap format disimpan sebagai data di koleksi
 `draft_format`, bukan ditulis di kode program, jadi format baru cukup ditambah sebagai dokumen baru.
 Saat pick, pemain juga memilih **battle spell** dan **emblem** (koleksi `spell` dan `emblem`).
+
+Untuk analis turnamen, **tim dan roster dibuat sekali** (halaman Tim & Roster, bisa tempel banyak nama sekaligus)
+dan dikelompokkan dalam **turnamen**. Pemain tidak perlu dimasukkan satu per satu untuk tiap match.
 
 ## Kebutuhan
 
@@ -29,7 +32,13 @@ Untuk mencoba query dan bukti index tanpa aplikasi:
 npm run queries        # menjalankan db/draft_pick_queries.js
 ```
 
-Untuk **mengosongkan data log** (pemain, tim, match, langkah draft, statistik, kepemilikan skin) pada database
+Tes logika tim dan roster (tanpa MongoDB, memakai database tiruan di `test/`):
+
+```bash
+npm test
+```
+
+Untuk **mengosongkan data log** (turnamen, tim, pemain, match, langkah draft, statistik, kepemilikan skin) pada database
 yang sudah terisi, tanpa menyentuh data master dan tanpa seed ulang:
 
 ```bash
@@ -42,6 +51,8 @@ seperti ini (data transaksi kosong).
 
 Database lama perlu di-seed ulang (`npm run seed`) karena skema berubah: ada koleksi `spell` dan `emblem`,
 field `id_spell` dan `id_emblem` di `draft_action`, serta `harga_bp` dan `harga_diamond` menjadi opsional.
+Perubahan terbaru: koleksi `turnamen` dan `tim_master`, field `id_tim` dan `aktif` di `player` (rank, server, dan
+lane utama menjadi opsional), serta `mode`, `id_turnamen`, `tahap`, `game_ke` di `match` dan `id_tim_master` di `team`.
 
 ## Konfigurasi (.env)
 
@@ -67,9 +78,11 @@ scripts/mongosh.js         pembungkus: memuat .env lalu menjalankan mongosh
 server/loadEnv.js          pemuat .env tanpa dependensi
 db/draft_pick_mongo.js     skema, validator $jsonSchema, unique index, view, seed data master
 db/bersihkan_log.js        mengosongkan data transaksi, data master tetap
-db/draft_pick_queries.js   contoh CRUD, operator, aggregation C1-C10, view, explain(), cekReferensi(), lakukanAksi()
+db/draft_pick_queries.js   contoh CRUD, operator, aggregation C1-C11, view, explain(), cekReferensi(), lakukanAksi()
 server/server.js           endpoint Express (master, match, draft, riwayat, statistik)
 server/draftService.js     logika draft: langkah berikutnya, undo, tutup match
+server/timService.js       turnamen, tim permanen, roster (termasuk tempel banyak pemain)
+test/                      tes node:test dan database tiruan dalam memori
 public/                    antarmuka (HTML + Bootstrap + JavaScript biasa)
 ```
 
@@ -81,8 +94,9 @@ public/                    antarmuka (HTML + Bootstrap + JavaScript biasa)
 | `hero_skin` (master), `punya_skin` (log) | Skin hero dan kepemilikan skin pemain |
 | `spell` (master) | 12 battle spell: cooldown, level unlock, dan deskripsi efek |
 | `emblem` (master) | 7 set emblem (Common, Tank, Assassin, Mage, Fighter, Support, Marksman) beserta atribut dasar |
-| `server` (master); `player`, `player_backup`, `player_hero_stat` (log) | Server, pemain, dan statistik pemain per hero |
-| `draft_format` (master); `match`, `team`, `draft_action` (log) | Format, match, tim, dan tiap langkah ban/pick |
+| `server` (master); `player`, `player_backup`, `player_hero_stat` (log) | Server, pemain (anggota roster tim), dan statistik pemain per hero |
+| `turnamen`, `tim_master` (log) | Turnamen dan tim permanen. `player.id_tim` menunjuk ke tim; rank, server, dan lane utama pemain opsional |
+| `draft_format` (master); `match`, `team`, `draft_action` (log) | Format, match, tim di dalam match (`team`, salinan nama saat match; `id_tim_master` ke tim permanen), dan tiap langkah ban/pick |
 
 Koleksi **master** diisi oleh `npm run seed`. Koleksi **log** (transaksi) dimulai kosong dan terisi dari pemakaian aplikasi.
 
@@ -123,11 +137,18 @@ dengan mengedit bagian `FORMAT` di `db/draft_pick_mongo.js` lalu menjalankan `np
 | Nomor giliran tidak boleh ganda | unique index `uq_match_turn` |
 | Satu Blue dan satu Red per match | unique index `uq_match_sisi` |
 | Nama hero, role, server, spell, emblem, dan format tidak boleh ganda | unique index `uq_*_nama` |
+| Nama tim dan turnamen tidak boleh ganda, tanpa membedakan huruf besar/kecil ("ONIC" = "Onic") | unique index `uq_tim_nama`, `uq_turnamen_nama` (collation strength 2) |
+| Nickname tidak boleh ganda di dalam satu tim | unique index `uq_player_tim_nickname` |
+| Tanggal selesai turnamen tidak sebelum tanggal mulai | validator `$or` + `$expr` |
+| Mode match hanya Live atau Replay; status Terjadwal, Berlangsung, atau Selesai | validator `$jsonSchema` (`enum`) |
 | Timeout tanpa hero; Selesai wajib hero; pick wajib lane dan pemain | validator `$jsonSchema` + `$or` |
 | Skin, battle spell, dan emblem hanya untuk PICK | validator `$or` |
 | `total_menang` tidak melebihi `total_match_hero` | validator `$expr` |
 | Jumlah langkah format = total ban + total pick | validator `$expr` |
 | Referensi antar koleksi | `cekReferensi()` (pengganti foreign key) |
+
+`game_ke` adalah game ke-berapa dalam satu seri. Seri dikenali dari turnamen, tahap, dan pasangan tim yang sama
+(sisi Blue/Red bisa bergantian antar game), bukan dari field khusus.
 
 ## Fitur
 
@@ -137,12 +158,18 @@ riwayat dengan filter tanggal dan format, detail match, profil pemain, statistik
 emblem, win rate, per lane, per bulan, durasi), dan halaman Admin untuk hero, role, server, battle spell,
 emblem, dan format.
 
+**Tim & Roster**: buat tim, lalu tempel daftar pemain, satu per baris, mis. `Kairi, Jungle`. Lane boleh dikosongkan
+dan hanya petunjuk (lane yang dimainkan tetap dipilih saat pick). Baris yang salah atau kembar dilewati dan
+ditampilkan beserta alasannya. Pemain pengganti ditambah lewat form satu pemain. Pemain atau tim yang sudah
+punya riwayat tidak dihapus, hanya dinonaktifkan. **Turnamen**: nama, format bawaan, dan tanggal (opsional).
+
 ## Catatan
 
 - Skrip database dan logika backend sudah diuji dengan penguji tiruan, **belum dengan MongoDB sungguhan**.
   Jalankan `npm run seed` dan `npm run queries` lebih dulu dan perhatikan galat apa pun.
 - Statistik win rate dan MMR berasal dari `player_hero_stat`. Koleksi ini kosong pada awalnya dan terisi
   saat match ditutup dengan pemenang dicatat.
-- Setelah seed atau `npm run bersihkan`, koleksi `player` kosong. Setup match butuh lima pemain per sisi, dan
-  saat ini belum ada endpoint atau form untuk menambah pemain lewat aplikasi, jadi pemain harus dimasukkan
-  langsung ke koleksi `player` (mis. lewat mongosh) agar match bisa dibuat.
+- Setelah seed atau `npm run bersihkan`, koleksi `player` kosong. Isi roster lewat halaman Tim & Roster.
+- Setup match masih memakai pilihan pemain per sisi dari seluruh roster dan menulis nama tim sebagai teks.
+  Memilih tim dari daftar (roster otomatis ikut), mode Live/Replay, dan status Terjadwal belum dipasang di
+  layar Setup dan draft; skema sudah menyiapkan fieldnya.

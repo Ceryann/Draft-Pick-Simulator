@@ -12,7 +12,7 @@
  *   Fungsi  : cekReferensi(), lakukanAksi(), batalkanAksiTerakhir(), tutupMatch()
  *   A1-A4   : find, findOne, insert/update/replace/bulkWrite/delete (A4 memakai koleksi hero_demo)
  *   B1-B4   : operator query dan paginasi
- *   C1-C10  : aggregation pipeline
+ *   C1-C11  : aggregation pipeline
  *   D1-D3   : view
  *   E1-E2   : index dan explain()
  */
@@ -38,7 +38,9 @@ const REFERENSI = [
   ["draft_action", "id_team", "team"], ["draft_action", "id_spell", "spell"],
   ["draft_action", "id_emblem", "emblem"], ["hero_role", "id_hero", "hero"],
   ["hero_role", "id_role", "role"], ["hero_skin", "id_hero", "hero"],
-  ["match", "id_format", "draft_format"], ["player", "id_server", "server"],
+  ["match", "id_format", "draft_format"], ["match", "id_turnamen", "turnamen"],
+  ["player", "id_server", "server"], ["player", "id_tim", "tim_master"],
+  ["team", "id_tim_master", "tim_master"], ["turnamen", "id_format", "draft_format"],
   ["player_hero_stat", "id_hero", "hero"], ["player_hero_stat", "id_player", "player"],
   ["punya_skin", "id_player", "player"], ["punya_skin", "id_skin", "hero_skin"],
   ["team", "id_match", "match"],
@@ -286,6 +288,23 @@ JUDUL("C10. Battle spell dan emblem yang paling sering dipakai: $group + $lookup
     { $limit: 5 },
   ]).toArray());
 });
+
+JUDUL("C11. Roster tiap tim (pemain aktif): $lookup dengan pipeline, $count, $project");
+printjson(D.tim_master.aggregate([
+  {
+    $lookup: {
+      from: "player", let: { tid: "$_id" },
+      pipeline: [
+        { $match: { $expr: { $eq: ["$id_tim", "$$tid"] }, aktif: { $ne: false } } },
+        { $sort: { nickname: 1 } },
+        { $project: { _id: 0, nickname: 1, lane_utama: 1 } },
+      ],
+      as: "roster",
+    },
+  },
+  { $project: { _id: 0, nama_tim: 1, jumlah_pemain: { $size: "$roster" }, roster: 1 } },
+  { $sort: { nama_tim: 1 } },
+]).toArray());
 
 // =====================================================================
 // D. VIEW

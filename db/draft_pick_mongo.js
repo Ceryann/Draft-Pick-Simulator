@@ -6,7 +6,7 @@
  *   mongosh "mongodb://127.0.0.1:27017" --file db/draft_pick_mongo.js
  *
  * Skrip ini bisa dijalankan ulang dari nol: semua koleksi dan view dihapus lalu dibuat lagi.
- * Isinya: 15 koleksi, validator $jsonSchema, unique index, 3 view, dan data master.
+ * Isinya: 17 koleksi, validator $jsonSchema, unique index, 3 view, dan data master.
  *
  * Catatan sumber data:
  * - Hero (133 hero sampai Hirara, Juni 2026) dan role Utama/Sekunder diambil dari daftar hero
@@ -18,8 +18,9 @@
  *   Kedua field bersifat opsional; isi lewat halaman Admin bila diperlukan.
  * - Skin: hanya 5 skin Legend yang terverifikasi. Tambahkan skin lain lewat API /api/master/hero_skin.
  * - Hanya DATA MASTER yang di-seed (server, role, hero, hero_role, hero_skin, spell, emblem,
- *   draft_format). Data transaksi (player, player_backup, player_hero_stat, punya_skin, match, team,
- *   draft_action) dibiarkan kosong; strukturnya tetap dibuat lengkap dengan validator dan index.
+ *   draft_format). Data transaksi (turnamen, tim_master, player, player_backup, player_hero_stat,
+ *   punya_skin, match, team, draft_action) dibiarkan kosong; strukturnya tetap dibuat lengkap dengan
+ *   validator dan index. turnamen, tim_master, dan player (roster) diisi lewat halaman Tim & Roster.
  *   Untuk mengosongkan database yang sudah terisi tanpa menyentuh data master: npm run bersihkan.
  * - Urutan ban/pick TIDAK ditulis di kode aplikasi. Setiap format pertandingan
  *   (Ranked Legend, Ranked Mythic, Tournament, Scrim) adalah satu dokumen di draft_format
@@ -36,7 +37,8 @@ const D = db.getSiblingDB(NAMA_DB);
 ["v_draft_board", "v_hero_stats", "v_match_lengkap"].forEach((n) => D.getCollection(n).drop());
 [
   "draft_action", "team", "match", "draft_format", "punya_skin", "player_hero_stat",
-  "player_backup", "player", "hero_skin", "hero_role", "hero", "role", "server", "spell", "emblem",
+  "player_backup", "player", "tim_master", "turnamen", "hero_skin", "hero_role", "hero", "role",
+  "server", "spell", "emblem",
 ].forEach((n) => D.getCollection(n).drop());
 
 // =====================================================================
@@ -51,6 +53,10 @@ const SISI = ["BLUE", "RED"];
 const str = { bsonType: "string" };
 const num0 = { bsonType: "number", minimum: 0 };
 const bool = { bsonType: "bool" };
+// Teks nama: tidak boleh kosong dan dibatasi panjangnya (dihitung per karakter).
+const strNama = (maks) => ({ bsonType: "string", minLength: 1, maxLength: maks });
+// Pembanding nama tanpa membedakan huruf besar/kecil ("ONIC" dan "Onic" dianggap sama).
+const BEDA_HURUF = { locale: "en", strength: 2 };
 
 function buatKoleksi(nama, properties, required, cek) {
   const skema = {
@@ -64,7 +70,7 @@ function buatKoleksi(nama, properties, required, cek) {
 }
 
 // =====================================================================
-// 2. KOLEKSI + VALIDATOR (15 koleksi)
+// 2. KOLEKSI + VALIDATOR (17 koleksi)
 // =====================================================================
 buatKoleksi("server", { nama_server: str }, ["nama_server"]);
 
@@ -125,16 +131,49 @@ buatKoleksi(
   ["nama_emblem"]
 );
 
+// Turnamen: wadah untuk match yang dicatat analis. id_format = format bawaan turnamen (opsional).
+buatKoleksi(
+  "turnamen",
+  {
+    nama_turnamen: strNama(80),
+    id_format: str,
+    tanggal_mulai: { bsonType: "date" },
+    tanggal_selesai: { bsonType: "date" },
+    aktif: bool,
+  },
+  ["nama_turnamen", "aktif"],
+  // Jika kedua tanggal diisi, tanggal selesai tidak boleh sebelum tanggal mulai
+  [{
+    $or: [
+      { tanggal_mulai: { $exists: false } },
+      { tanggal_selesai: { $exists: false } },
+      { $expr: { $lte: ["$tanggal_mulai", "$tanggal_selesai"] } },
+    ],
+  }]
+);
+
+// Tim permanen: dibuat sekali, dipakai di banyak match. Roster-nya adalah koleksi player (id_tim).
+// (Koleksi team di bawah adalah tim DI DALAM satu match: Blue/Red.)
+buatKoleksi(
+  "tim_master",
+  { nama_tim: strNama(40), singkatan: strNama(10), aktif: bool },
+  ["nama_tim", "aktif"]
+);
+
+// Pemain adalah anggota roster satu tim. Rank, server, dan lane_utama bersifat opsional:
+// itu atribut solo-queue, sedangkan analis turnamen cukup mencatat nickname dan tim.
 const propPlayer = {
-  nickname: str,
+  nickname: strNama(30),
+  id_tim: str,
   id_server: str,
   rank: { enum: RANKS },
   lane_utama: { enum: LANES },
+  aktif: bool, // tidak ada = aktif; false = keluar dari roster tetapi riwayatnya dipertahankan
 };
-buatKoleksi("player", propPlayer, ["nickname", "id_server", "rank", "lane_utama"]);
+buatKoleksi("player", propPlayer, ["nickname"]);
 // Salinan struktur player, sengaja dibiarkan kosong (seperti di dump SQL).
 buatKoleksi("player_backup", Object.assign({ waktu_backup: { bsonType: "date" } }, propPlayer),
-  ["nickname", "id_server", "rank", "lane_utama"]);
+  ["nickname"]);
 
 buatKoleksi(
   "player_hero_stat",
@@ -188,19 +227,26 @@ buatKoleksi(
   "match",
   {
     id_format: str,
+    id_turnamen: str,
+    tahap: strNama(40), // mis. "Playoff"
+    game_ke: { bsonType: "number", minimum: 1 }, // game ke-berapa dalam satu seri (Bo3, Bo5, ...)
+    mode: { enum: ["Live", "Replay"] }, // Live = dicatat saat berlangsung; Replay = dari VOD/replay
     tanggal_match: { bsonType: "date" },
-    status: { enum: ["Berlangsung", "Selesai"] },
+    status: { enum: ["Terjadwal", "Berlangsung", "Selesai"] },
     pemenang: { enum: SISI },
     durasi_draft_detik: num0,
   },
-  ["id_format", "tanggal_match", "status"],
+  ["id_format", "mode", "tanggal_match", "status"],
   // Pemenang hanya boleh ada jika match sudah Selesai
   [{ $or: [{ pemenang: { $exists: false } }, { status: "Selesai" }] }]
 );
 
+// Tim di dalam satu match (Blue atau Red). nama_tim adalah salinan nama saat match dicatat,
+// jadi riwayat tidak berubah bila tim permanen diganti namanya. id_tim_master menghubungkan
+// ke tim permanen (opsional: match lama atau simulasi bebas tidak memilikinya).
 buatKoleksi(
   "team",
-  { id_match: str, nama_tim: str, warna_aksi: { enum: SISI } },
+  { id_match: str, id_tim_master: str, nama_tim: strNama(40), warna_aksi: { enum: SISI } },
   ["id_match", "nama_tim", "warna_aksi"]
 );
 
@@ -265,14 +311,33 @@ D.hero_role.createIndex(
 );
 D.hero_skin.createIndex({ id_hero: 1 }, { name: "idx_skin_hero" });
 
+D.turnamen.createIndex({ nama_turnamen: 1 }, { unique: true, name: "uq_turnamen_nama", collation: BEDA_HURUF });
+D.tim_master.createIndex({ nama_tim: 1 }, { unique: true, name: "uq_tim_nama", collation: BEDA_HURUF });
+
 D.player.createIndex({ id_server: 1 }, { name: "idx_player_server" });
 D.player.createIndex({ nickname: 1 }, { name: "idx_player_nickname" });
+// Dalam satu tim, nickname tidak boleh kembar (tanpa membedakan huruf besar/kecil)
+D.player.createIndex(
+  { id_tim: 1, nickname: 1 },
+  {
+    unique: true, name: "uq_player_tim_nickname", collation: BEDA_HURUF,
+    partialFilterExpression: { id_tim: { $type: "string" } },
+  }
+);
 D.player_hero_stat.createIndex({ id_hero: 1, id_player: 1 }, { unique: true, name: "uq_stat_hero_player" });
 D.punya_skin.createIndex({ id_player: 1, id_skin: 1 }, { unique: true, name: "uq_punya_skin" });
 
 D.match.createIndex({ id_format: 1 }, { name: "idx_match_format" });
 D.match.createIndex({ tanggal_match: -1 }, { name: "idx_match_tanggal" });
+D.match.createIndex(
+  { id_turnamen: 1, tahap: 1, game_ke: 1 },
+  { name: "idx_match_turnamen", partialFilterExpression: { id_turnamen: { $type: "string" } } }
+);
 D.team.createIndex({ id_match: 1, warna_aksi: 1 }, { unique: true, name: "uq_match_sisi" });
+D.team.createIndex(
+  { id_tim_master: 1 },
+  { name: "idx_team_tim_master", partialFilterExpression: { id_tim_master: { $type: "string" } } }
+);
 
 // Dua aturan draft yang ditegakkan oleh database:
 D.draft_action.createIndex({ id_match: 1, turn_number: 1 }, { unique: true, name: "uq_match_turn" });
@@ -542,8 +607,8 @@ D.createView("v_match_lengkap", "match", [
 // =====================================================================
 print("Selesai. Isi database " + NAMA_DB + ":");
 [
-  "server", "role", "hero", "hero_role", "hero_skin", "spell", "emblem", "player", "player_backup",
-  "player_hero_stat", "punya_skin", "draft_format", "match", "team", "draft_action",
+  "server", "role", "hero", "hero_role", "hero_skin", "spell", "emblem", "turnamen", "tim_master",
+  "player", "player_backup", "player_hero_stat", "punya_skin", "draft_format", "match", "team", "draft_action",
 ].forEach((n) => print("  " + n.padEnd(18) + D.getCollection(n).countDocuments()));
 print("View: v_draft_board, v_hero_stats, v_match_lengkap");
-print("Data transaksi (player, match, dst.) kosong. Berikutnya: npm start");
+print("Data transaksi (turnamen, tim, player, match, dst.) kosong. Berikutnya: npm start");

@@ -5,6 +5,7 @@ const { MongoClient } = require('mongodb');
 const { loadEnv, samarkanUri } = require('./loadEnv');
 const envInfo = loadEnv(); // harus dipanggil sebelum membaca process.env
 const svc = require('./draftService');
+const timSvc = require('./timService');
 
 const { AppError } = svc;
 const URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
@@ -46,10 +47,11 @@ async function main() {
   await client.connect();
   const db = client.db(DB_NAME);
   svc.init(db);
+  timSvc.init(db);
   const c = (n) => db.collection(n);
 
   const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((x) => x.name);
-  if (!names.includes('draft_format') || !names.includes('v_draft_board') || !names.includes('spell') || !names.includes('emblem')) {
+  if (!['draft_format', 'v_draft_board', 'spell', 'emblem', 'tim_master', 'turnamen'].every((n) => names.includes(n))) {
     console.error('Database "' + DB_NAME + '" belum diisi atau belum diperbarui. Jalankan dulu: npm run seed');
     process.exit(1);
   }
@@ -168,20 +170,48 @@ async function main() {
   }));
 
   // ---------------- Pemain ----------------
+  // ?id_tim= untuk satu roster; pemain nonaktif hanya muncul dengan ?semua=1
   app.get('/api/players', h(async (req, res) => {
+    const filter = {};
+    if (req.query.id_tim) filter.id_tim = req.query.id_tim;
+    if (!req.query.semua) filter.aktif = { $ne: false };
     res.json(await c('player').aggregate([
+      { $match: filter },
       { $lookup: { from: 'server', localField: 'id_server', foreignField: '_id', as: 's' } },
-      { $addFields: { nama_server: { $first: '$s.nama_server' } } }, { $project: { s: 0 } },
+      { $lookup: { from: 'tim_master', localField: 'id_tim', foreignField: '_id', as: 't' } },
+      { $addFields: { nama_server: { $first: '$s.nama_server' }, nama_tim: { $first: '$t.nama_tim' } } },
+      { $project: { s: 0, t: 0 } },
       { $sort: { nickname: 1 } },
     ]).toArray());
   }));
+
+  // Ubah dan hapus pemain (roster)
+  app.put('/api/players/:id', h(async (req, res) => res.json(await timSvc.ubahPemain(req.params.id, req.body))));
+  app.delete('/api/players/:id', h(async (req, res) => res.json(await timSvc.hapusPemain(req.params.id))));
+
+  // ---------------- Tim permanen dan roster ----------------
+  app.get('/api/tim', h(async (req, res) => res.json(await timSvc.daftarTim())));
+  app.post('/api/tim', h(async (req, res) => res.status(201).json(await timSvc.buatTim(req.body))));
+  app.get('/api/tim/:id', h(async (req, res) => res.json(await timSvc.ambilTim(req.params.id))));
+  app.put('/api/tim/:id', h(async (req, res) => res.json(await timSvc.ubahTim(req.params.id, req.body))));
+  app.delete('/api/tim/:id', h(async (req, res) => res.json(await timSvc.hapusTim(req.params.id))));
+  app.post('/api/tim/:id/pemain', h(async (req, res) => res.status(201).json(await timSvc.tambahPemain(req.params.id, req.body))));
+  app.post('/api/tim/:id/pemain/tempel', h(async (req, res) => res.json(await timSvc.tempelPemain(req.params.id, req.body.teks))));
+
+  // ---------------- Turnamen ----------------
+  app.get('/api/turnamen', h(async (req, res) => res.json(await timSvc.daftarTurnamen())));
+  app.post('/api/turnamen', h(async (req, res) => res.status(201).json(await timSvc.buatTurnamen(req.body))));
+  app.put('/api/turnamen/:id', h(async (req, res) => res.json(await timSvc.ubahTurnamen(req.params.id, req.body))));
+  app.delete('/api/turnamen/:id', h(async (req, res) => res.json(await timSvc.hapusTurnamen(req.params.id))));
 
   // F10: profil pemain
   app.get('/api/players/:id', h(async (req, res) => {
     const p = (await c('player').aggregate([
       { $match: { _id: req.params.id } },
       { $lookup: { from: 'server', localField: 'id_server', foreignField: '_id', as: 's' } },
-      { $addFields: { nama_server: { $first: '$s.nama_server' } } }, { $project: { s: 0 } },
+      { $lookup: { from: 'tim_master', localField: 'id_tim', foreignField: '_id', as: 't' } },
+      { $addFields: { nama_server: { $first: '$s.nama_server' }, nama_tim: { $first: '$t.nama_tim' } } },
+      { $project: { s: 0, t: 0 } },
     ]).toArray())[0];
     if (!p) throw new AppError(404, 'Pemain tidak ditemukan.');
     const skin = await c('punya_skin').aggregate([
@@ -323,6 +353,9 @@ async function main() {
     uq_match_hero: 'Hero ini sudah dipakai (ban atau pick) di match ini. Ditolak oleh unique index uq_match_hero.',
     uq_match_turn: 'Nomor giliran ini sudah terisi. Ditolak oleh unique index uq_match_turn.',
     uq_match_sisi: 'Match ini sudah punya tim untuk sisi tersebut. Ditolak oleh unique index uq_match_sisi.',
+    uq_tim_nama: 'Nama tim sudah ada. Ditolak oleh unique index uq_tim_nama.',
+    uq_turnamen_nama: 'Nama turnamen sudah ada. Ditolak oleh unique index uq_turnamen_nama.',
+    uq_player_tim_nickname: 'Nickname sudah ada di tim ini. Ditolak oleh unique index uq_player_tim_nickname.',
     uq_hero_nama: 'Nama hero sudah ada.',
     uq_role_nama: 'Nama role sudah ada.',
     uq_server_nama: 'Nama server sudah ada.',

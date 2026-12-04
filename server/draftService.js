@@ -40,7 +40,8 @@ async function buatMatch({ id_format, nama_biru, nama_merah }) {
     { _id: idT, id_match: idM, nama_tim: biru, warna_aksi: 'BLUE' },
     { _id: 'T' + String(n + 1).padStart(4, '0'), id_match: idM, nama_tim: merah, warna_aksi: 'RED' },
   ];
-  await c('match').insertOne({ _id: idM, id_format, tanggal_match: new Date(), status: 'Berlangsung' });
+  // mode wajib ada di skema; alur Setup saat ini selalu mencatat langsung (Live).
+  await c('match').insertOne({ _id: idM, id_format, mode: 'Live', tanggal_match: new Date(), status: 'Berlangsung' });
   try {
     await c('team').insertMany(tim);
   } catch (e) {

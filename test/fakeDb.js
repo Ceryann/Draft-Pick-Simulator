@@ -1,0 +1,90 @@
+'use strict';
+/*
+ * Database tiruan dalam memori, hanya untuk tes. Mendukung operasi yang dipakai timService dan
+ * idBerikut: find/findOne/countDocuments/insertOne/insertMany/updateOne/deleteOne/deleteMany dan
+ * aggregate ($match + $group dengan $sum:1). Unique index ditiru lewat opsi { unik: { koleksi: fn } }.
+ */
+
+function cocok(doc, filter) {
+  return Object.entries(filter || {}).every(([k, v]) => {
+    const nilai = doc[k];
+    if (v && typeof v === 'object' && !(v instanceof Date)) {
+      return Object.entries(v).every(([op, x]) => {
+        if (op === '$ne') return nilai !== x;
+        if (op === '$in') return x.includes(nilai);
+        if (op === '$type') return x === 'string' && typeof nilai === 'string';
+        if (op === '$exists') return (nilai !== undefined) === x;
+        throw new Error('Operator tiruan belum didukung: ' + op);
+      });
+    }
+    return nilai === v;
+  });
+}
+
+const salin = (d) => JSON.parse(JSON.stringify(d), (k, v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? new Date(v) : v));
+
+function buatDb(opsi = {}) {
+  const data = {};
+  const unik = opsi.unik || {};
+  const ambil = (n) => data[n] || (data[n] = []);
+
+  function periksaUnik(nama, docs, doc) {
+    const kunciUnik = unik[nama];
+    if (kunciUnik && docs.some((d) => kunciUnik(d) === kunciUnik(doc))) {
+      const e = new Error('E11000 duplicate key'); e.code = 11000; throw e;
+    }
+  }
+
+  function koleksi(nama) {
+    const docs = ambil(nama);
+    const kursor = (hasil) => {
+      const k = { sort: (s) => { const [f, arah] = Object.entries(s)[0]; hasil.sort((a, b) => (a[f] > b[f] ? 1 : -1) * arah); return k; },
+        limit: (n) => { hasil.splice(n); return k; }, collation: () => k, toArray: async () => hasil.map(salin) };
+      return k;
+    };
+    return {
+      find: (filter) => kursor(docs.filter((d) => cocok(d, filter))),
+      findOne: async (filter) => { const d = docs.find((x) => cocok(x, filter)); return d ? salin(d) : null; },
+      countDocuments: async (filter, o) => { const n = docs.filter((d) => cocok(d, filter)).length; return o && o.limit ? Math.min(n, o.limit) : n; },
+      insertOne: async (doc) => {
+        if (docs.some((d) => d._id === doc._id)) { const e = new Error('E11000 duplicate key _id'); e.code = 11000; throw e; }
+        periksaUnik(nama, docs, doc); docs.push(salin(doc)); return { insertedId: doc._id };
+      },
+      insertMany: async (baru, o = {}) => {
+        const writeErrors = [];
+        baru.forEach((doc, index) => {
+          try { periksaUnik(nama, docs, doc); docs.push(salin(doc)); } catch (e) {
+            if (o.ordered !== false) throw e;
+            writeErrors.push({ index, code: e.code });
+          }
+        });
+        if (writeErrors.length) { const e = new Error('bulk write error'); e.writeErrors = writeErrors; throw e; }
+        return { insertedCount: baru.length };
+      },
+      updateOne: async (filter, upd) => {
+        const d = docs.find((x) => cocok(x, filter));
+        if (!d) return { matchedCount: 0 };
+        Object.assign(d, salin(upd.$set || {}));
+        Object.keys(upd.$unset || {}).forEach((k) => delete d[k]);
+        return { matchedCount: 1 };
+      },
+      deleteOne: async (filter) => { const i = docs.findIndex((x) => cocok(x, filter)); if (i >= 0) docs.splice(i, 1); return { deletedCount: i >= 0 ? 1 : 0 }; },
+      deleteMany: async (filter) => { let n = 0; for (let i = docs.length - 1; i >= 0; i--) if (cocok(docs[i], filter)) { docs.splice(i, 1); n++; } return { deletedCount: n }; },
+      aggregate: (pipa) => {
+        let hasil = docs.map(salin);
+        pipa.forEach((tahap) => {
+          if (tahap.$match) hasil = hasil.filter((d) => cocok(d, tahap.$match));
+          else if (tahap.$group) {
+            const f = tahap.$group._id.slice(1), m = new Map();
+            hasil.forEach((d) => m.set(d[f], (m.get(d[f]) || 0) + 1));
+            hasil = [...m].map(([_id, n]) => ({ _id, n }));
+          } else throw new Error('Tahap aggregate tiruan belum didukung');
+        });
+        return { toArray: async () => hasil };
+      },
+    };
+  }
+  return { collection: koleksi, data };
+}
+
+module.exports = { buatDb };
