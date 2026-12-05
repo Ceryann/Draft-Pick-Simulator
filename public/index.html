@@ -27,7 +27,7 @@
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#menu" aria-label="Menu">
         <span class="navbar-toggler-icon"></span>
       </button>
-      <div class="collapse navbar-collapse" id="menu">
+      <div class="collapse navbar-collapse d-none" id="menu">
         <ul class="navbar-nav me-auto">
           <li class="nav-item"><a class="nav-link" data-nav="beranda" href="#/">Beranda</a></li>
           <li class="nav-item"><a class="nav-link" data-nav="setup" href="#/setup">Match Baru</a></li>
@@ -36,8 +36,13 @@
           <li class="nav-item"><a class="nav-link" data-nav="turnamen" href="#/turnamen">Turnamen</a></li>
           <li class="nav-item"><a class="nav-link" data-nav="pemain" href="#/pemain">Pemain</a></li>
           <li class="nav-item"><a class="nav-link" data-nav="analisis" href="#/analisis">Analisis</a></li>
-          <li class="nav-item"><a class="nav-link" data-nav="admin" href="#/admin">Admin</a></li>
+          <li class="nav-item" data-admin hidden><a class="nav-link" data-nav="admin" href="#/admin">Data Master</a></li>
+          <li class="nav-item" data-admin hidden><a class="nav-link" data-nav="pengguna" href="#/pengguna">Pengguna</a></li>
         </ul>
+        <div class="d-flex align-items-center gap-2 akun-menu" id="akun">
+          <a class="small text-decoration-none akun-nama" data-nav="akun" href="#/akun" title="Akun saya"><span id="akun-nama"></span> <span class="badge text-bg-secondary" id="akun-peran"></span></a>
+          <button class="btn btn-sm btn-outline-secondary" id="btn-keluar" type="button">Keluar</button>
+        </div>
       </div>
     </div>
   </nav>

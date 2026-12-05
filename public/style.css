@@ -422,3 +422,18 @@ hr { border-color: var(--line-strong); opacity: 1; }
   .timer { font-size: 2.4rem; }
   .banner-giliran .h4 { font-size: 1.3rem; }
 }
+
+
+/* ---------- Autentikasi (tahap 5) ---------- */
+.akun-menu { padding: .5rem 0; }
+.akun-nama { color: var(--muted); }
+.akun-nama:hover, .akun-nama.active { color: #fff; }
+.kartu-masuk {
+  max-width: 420px; margin: 6vh auto 0; padding: 2rem 1.75rem;
+  background: rgba(20, 12, 36, .72); border: 1px solid var(--line-strong); border-radius: 1rem;
+  box-shadow: 0 0 0 1px rgba(139, 92, 246, .08), 0 18px 60px -20px rgba(139, 92, 246, .45);
+  backdrop-filter: blur(10px);
+}
+.kartu-masuk h1 { font-family: 'Chakra Petch', sans-serif; font-weight: 700; font-size: 1.5rem; }
+.kartu-masuk .form-text { color: var(--muted); }
+body.belum-masuk .navbar-toggler { display: none; }

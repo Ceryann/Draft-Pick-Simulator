@@ -6,6 +6,7 @@
   "scripts": {
     "seed": "node scripts/mongosh.js db/draft_pick_mongo.js",
     "bersihkan": "node scripts/mongosh.js db/bersihkan_log.js",
+    "migrasi": "node scripts/mongosh.js db/migrasi_tahap5.js",
     "queries": "node scripts/mongosh.js db/draft_pick_queries.js",
     "start": "node server/server.js",
     "test": "node --test"

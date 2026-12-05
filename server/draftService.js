@@ -68,18 +68,23 @@ async function timUntuk(id, sisi) {
   return t;
 }
 
-async function buatMatch(body) {
+// `pemilik` (tahap 5): id pengguna yang membuat match. Tim Blue, tim Red, dan turnamen harus satu pemilik;
+// match mengikuti pemilik itu. Tanpa `pemilik` (admin atau data lama) pemiliknya diambil dari tim Blue.
+async function buatMatch(body, pemilik) {
   const mode = body.mode || 'Live';
   if (!MODE.includes(mode)) throw new AppError(400, 'Mode harus Live atau Replay.');
 
   if (!isi(body.id_tim_biru) || !isi(body.id_tim_merah)) throw new AppError(400, 'Pilih tim Blue dan tim Red.');
   if (body.id_tim_biru === body.id_tim_merah) throw new AppError(400, 'Tim Blue dan Red tidak boleh sama.');
   const [biru, merah] = await Promise.all([timUntuk(body.id_tim_biru, 'Blue'), timUntuk(body.id_tim_merah, 'Red')]);
+  const pemilikMatch = pemilik !== undefined ? pemilik : biru.id_pemilik;
+  if (biru.id_pemilik !== pemilikMatch) throw new AppError(400, 'Tim Blue tidak ditemukan.');
+  if (merah.id_pemilik !== pemilikMatch) throw new AppError(400, pemilik !== undefined ? 'Tim Red tidak ditemukan.' : 'Tim Blue dan Red harus milik pengguna yang sama.');
 
   let turnamen = null;
   if (isi(body.id_turnamen)) {
     turnamen = await c('turnamen').findOne({ _id: body.id_turnamen });
-    if (!turnamen) throw new AppError(400, 'Turnamen tidak ditemukan.');
+    if (!turnamen || turnamen.id_pemilik !== pemilikMatch) throw new AppError(400, 'Turnamen tidak ditemukan.');
     if (turnamen.aktif === false) throw new AppError(409, 'Turnamen ' + turnamen.nama_turnamen + ' nonaktif.');
   }
   const tahap = rapikan(body.tahap);
@@ -113,6 +118,7 @@ async function buatMatch(body) {
   const idT = await idBerikut('team', 'T', 4);
   const n = parseInt(idT.slice(1), 10);
   const doc = { _id: idM, id_format: format._id, mode, tanggal_match: tanggalMatch, status };
+  if (pemilikMatch) doc.id_pemilik = pemilikMatch;
   if (turnamen) doc.id_turnamen = turnamen._id;
   if (tahap) doc.tahap = tahap;
   if (gameKe) doc.game_ke = gameKe;

@@ -7,11 +7,14 @@ const envInfo = loadEnv(); // harus dipanggil sebelum membaca process.env
 const svc = require('./draftService');
 const timSvc = require('./timService');
 const analisisSvc = require('./analisisService');
+const authSvc = require('./authService');
+const akses = require('./akses');
 
 const { AppError } = svc;
 const URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
 const DB_NAME = process.env.DB_NAME || 'draft_pick';
 const PORT = parseInt(process.env.PORT, 10) || 3000;
+const SECURE = process.env.COOKIE_SECURE === 'true'; // true bila diakses lewat HTTPS
 
 const h = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -50,6 +53,8 @@ async function main() {
   svc.init(db);
   timSvc.init(db);
   analisisSvc.init(db);
+  authSvc.init(db);
+  akses.init(db);
   const c = (n) => db.collection(n);
 
   const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((x) => x.name);
@@ -57,10 +62,57 @@ async function main() {
     console.error('Database "' + DB_NAME + '" belum diisi atau belum diperbarui. Jalankan dulu: npm run seed');
     process.exit(1);
   }
+  if (!['pengguna', 'sesi'].every((n) => names.includes(n))) {
+    console.error('Database "' + DB_NAME + '" belum punya koleksi pengguna dan sesi (tahap 5). Jalankan: npm run seed (database baru) atau npm run migrasi (database yang sudah berisi data).');
+    process.exit(1);
+  }
 
   const app = express();
-  app.use(express.json());
+  app.disable('x-powered-by');
+  if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1); // di belakang proxy HTTPS: req.ip dan cookie Secure
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
+  app.use(express.json({ limit: '100kb' }));
   app.use(express.static(path.join(__dirname, '..', 'public')));
+
+  // ---------------- Autentikasi (tahap 5) ----------------
+  // Urutan penting: rute publik (setup, login, logout) didaftarkan SEBELUM wajibMasuk; semua rute /api setelahnya
+  // hanya bisa diakses setelah login. Halaman statis (layar login) tetap terbuka.
+  const wajibAdmin = authSvc.wajibAdmin;
+  app.use('/api', authSvc.periksaAsal);
+  app.get('/api/auth/status', h(async (req, res) => res.json(await authSvc.status())));
+  app.post('/api/auth/setup', h(async (req, res) => {
+    const r = await authSvc.setupAdmin(req.body);
+    const sesi = await authSvc.login({ username: r.pengguna.username, sandi: req.body.sandi }, req.ip);
+    res.setHeader('Set-Cookie', authSvc.cookieMasuk(sesi.token, sesi.maxAgeMs, SECURE));
+    res.status(201).json({ pengguna: sesi.pengguna, diserahkan: r.diserahkan });
+  }));
+  app.post('/api/auth/login', h(async (req, res) => {
+    const sesi = await authSvc.login(req.body, req.ip);
+    res.setHeader('Set-Cookie', authSvc.cookieMasuk(sesi.token, sesi.maxAgeMs, SECURE));
+    res.json({ pengguna: sesi.pengguna });
+  }));
+  app.post('/api/auth/logout', h(async (req, res) => {
+    await authSvc.logout(authSvc.tokenDari(req));
+    res.setHeader('Set-Cookie', authSvc.cookieHapus(SECURE));
+    res.json({ keluar: true });
+  }));
+
+  app.use('/api', authSvc.wajibMasuk({ secure: SECURE }));
+  app.get('/api/auth/saya', (req, res) => res.json({ pengguna: req.pelaku }));
+  app.post('/api/auth/sandi', h(async (req, res) => res.json(await authSvc.gantiSandi(req.pelaku, req.idSesi, req.body))));
+  app.get('/api/pengguna', wajibAdmin, h(async (req, res) => res.json(await authSvc.daftarPengguna())));
+  app.post('/api/pengguna', wajibAdmin, h(async (req, res) => res.status(201).json(await authSvc.buatPengguna(req.body))));
+  app.put('/api/pengguna/:id', wajibAdmin, h(async (req, res) => res.json(await authSvc.ubahPengguna(req.pelaku, req.params.id, req.body))));
+
+  // Pemeriksaan kepemilikan per rute: analis hanya boleh menyentuh data miliknya (lihat akses.js).
+  const cek = (fn) => h(async (req, res, next) => { await fn(req.pelaku, req.params.id); next(); });
+  const cekTim = cek(akses.pastikanTim), cekTurnamen = cek(akses.pastikanTurnamen);
+  const cekMatch = cek(akses.pastikanMatch), cekPemain = cek(akses.pastikanPemain);
 
   // ---------------- Data referensi ----------------
   app.get('/api/formats', h(async (req, res) => {
@@ -105,7 +157,7 @@ async function main() {
     ]).toArray());
   }));
 
-  app.post('/api/master/:koleksi', h(async (req, res) => {
+  app.post('/api/master/:koleksi', wajibAdmin, h(async (req, res) => {
     const cfg = MASTER[req.params.koleksi];
     if (!cfg) throw new AppError(404, 'Koleksi tidak dikenal.');
     const doc = Object.assign({ _id: await svc.idBerikut(req.params.koleksi, cfg.prefix, cfg.lebar) }, ambilField(cfg, req.body));
@@ -115,7 +167,7 @@ async function main() {
     res.status(201).json(doc);
   }));
 
-  app.put('/api/master/:koleksi/:id', h(async (req, res) => {
+  app.put('/api/master/:koleksi/:id', wajibAdmin, h(async (req, res) => {
     const cfg = MASTER[req.params.koleksi];
     if (!cfg) throw new AppError(404, 'Koleksi tidak dikenal.');
     const set = ambilField(cfg, req.body);
@@ -127,7 +179,7 @@ async function main() {
     res.json(r);
   }));
 
-  app.delete('/api/master/:koleksi/:id', h(async (req, res) => {
+  app.delete('/api/master/:koleksi/:id', wajibAdmin, h(async (req, res) => {
     const nama = req.params.koleksi, id = req.params.id, cfg = MASTER[nama];
     if (!cfg) throw new AppError(404, 'Koleksi tidak dikenal.');
     // Pengganti FOREIGN KEY: periksa dulu apakah masih direferensikan.
@@ -164,7 +216,7 @@ async function main() {
     ids.forEach((r, i) => ops.push({ insertOne: { document: { _id: 'HR' + String(dasar + i).padStart(4, '0'), id_hero: idHero, id_role: r, jenis_role: i === 0 ? 'Utama' : 'Sekunder' } } }));
     await c('hero_role').bulkWrite(ops);
   }
-  app.put('/api/heroes/:id/roles', h(async (req, res) => {
+  app.put('/api/heroes/:id/roles', wajibAdmin, h(async (req, res) => {
     if (!req.body.utama) throw new AppError(400, 'Role utama wajib dipilih.');
     if (!await c('hero').countDocuments({ _id: req.params.id })) throw new AppError(404, 'Hero tidak ditemukan.');
     await setRoleHero(req.params.id, req.body.utama, req.body.sekunder);
@@ -175,7 +227,13 @@ async function main() {
   // ?id_tim= untuk satu roster; pemain nonaktif hanya muncul dengan ?semua=1
   app.get('/api/players', h(async (req, res) => {
     const filter = {};
-    if (req.query.id_tim) filter.id_tim = req.query.id_tim;
+    if (req.query.id_tim) {
+      await akses.pastikanTim(req.pelaku, req.query.id_tim);
+      filter.id_tim = req.query.id_tim;
+    } else {
+      const milikku = await akses.idTimMilik(req.pelaku); // null untuk admin
+      if (milikku) filter.id_tim = { $in: milikku };
+    }
     if (!req.query.semua) filter.aktif = { $ne: false };
     res.json(await c('player').aggregate([
       { $match: filter },
@@ -188,26 +246,32 @@ async function main() {
   }));
 
   // Ubah dan hapus pemain (roster)
-  app.put('/api/players/:id', h(async (req, res) => res.json(await timSvc.ubahPemain(req.params.id, req.body))));
-  app.delete('/api/players/:id', h(async (req, res) => res.json(await timSvc.hapusPemain(req.params.id))));
+  app.put('/api/players/:id', cekPemain, h(async (req, res) => res.json(await timSvc.ubahPemain(req.params.id, req.body))));
+  app.delete('/api/players/:id', cekPemain, h(async (req, res) => res.json(await timSvc.hapusPemain(req.params.id))));
 
   // ---------------- Tim permanen dan roster ----------------
-  app.get('/api/tim', h(async (req, res) => res.json(await timSvc.daftarTim())));
-  app.post('/api/tim', h(async (req, res) => res.status(201).json(await timSvc.buatTim(req.body))));
-  app.get('/api/tim/:id', h(async (req, res) => res.json(await timSvc.ambilTim(req.params.id))));
-  app.put('/api/tim/:id', h(async (req, res) => res.json(await timSvc.ubahTim(req.params.id, req.body))));
-  app.delete('/api/tim/:id', h(async (req, res) => res.json(await timSvc.hapusTim(req.params.id))));
-  app.post('/api/tim/:id/pemain', h(async (req, res) => res.status(201).json(await timSvc.tambahPemain(req.params.id, req.body))));
-  app.post('/api/tim/:id/pemain/tempel', h(async (req, res) => res.json(await timSvc.tempelPemain(req.params.id, req.body.teks))));
+  // Admin melihat tim dan turnamen semua analis, jadi tiap baris diberi nama pemiliknya (analis tidak perlu: semuanya miliknya).
+  const beriPemilik = async (req, daftar) => {
+    if (!akses.admin(req.pelaku)) return daftar;
+    const nama = new Map((await authSvc.daftarPengguna()).map((u) => [u._id, u.username]));
+    return daftar.map((d) => Object.assign({}, d, { pemilik: nama.get(d.id_pemilik) }));
+  };
+  app.get('/api/tim', h(async (req, res) => res.json(await beriPemilik(req, await timSvc.daftarTim(akses.lingkup(req.pelaku))))));
+  app.post('/api/tim', h(async (req, res) => res.status(201).json(await timSvc.buatTim(req.body, req.pelaku._id))));
+  app.get('/api/tim/:id', cekTim, h(async (req, res) => res.json(await timSvc.ambilTim(req.params.id))));
+  app.put('/api/tim/:id', cekTim, h(async (req, res) => res.json(await timSvc.ubahTim(req.params.id, req.body))));
+  app.delete('/api/tim/:id', cekTim, h(async (req, res) => res.json(await timSvc.hapusTim(req.params.id))));
+  app.post('/api/tim/:id/pemain', cekTim, h(async (req, res) => res.status(201).json(await timSvc.tambahPemain(req.params.id, req.body))));
+  app.post('/api/tim/:id/pemain/tempel', cekTim, h(async (req, res) => res.json(await timSvc.tempelPemain(req.params.id, req.body.teks))));
 
   // ---------------- Turnamen ----------------
-  app.get('/api/turnamen', h(async (req, res) => res.json(await timSvc.daftarTurnamen())));
-  app.post('/api/turnamen', h(async (req, res) => res.status(201).json(await timSvc.buatTurnamen(req.body))));
-  app.put('/api/turnamen/:id', h(async (req, res) => res.json(await timSvc.ubahTurnamen(req.params.id, req.body))));
-  app.delete('/api/turnamen/:id', h(async (req, res) => res.json(await timSvc.hapusTurnamen(req.params.id))));
+  app.get('/api/turnamen', h(async (req, res) => res.json(await beriPemilik(req, await timSvc.daftarTurnamen(akses.lingkup(req.pelaku))))));
+  app.post('/api/turnamen', h(async (req, res) => res.status(201).json(await timSvc.buatTurnamen(req.body, req.pelaku._id))));
+  app.put('/api/turnamen/:id', cekTurnamen, h(async (req, res) => res.json(await timSvc.ubahTurnamen(req.params.id, req.body))));
+  app.delete('/api/turnamen/:id', cekTurnamen, h(async (req, res) => res.json(await timSvc.hapusTurnamen(req.params.id))));
 
   // F10: profil pemain
-  app.get('/api/players/:id', h(async (req, res) => {
+  app.get('/api/players/:id', cekPemain, h(async (req, res) => {
     const p = (await c('player').aggregate([
       { $match: { _id: req.params.id } },
       { $lookup: { from: 'server', localField: 'id_server', foreignField: '_id', as: 's' } },
@@ -233,7 +297,7 @@ async function main() {
   }));
 
   // F13: skin yang dimiliki pemain untuk satu hero
-  app.get('/api/players/:id/skins', h(async (req, res) => {
+  app.get('/api/players/:id/skins', cekPemain, h(async (req, res) => {
     res.json(await c('punya_skin').aggregate([
       { $match: { id_player: req.params.id } },
       { $lookup: { from: 'hero_skin', localField: 'id_skin', foreignField: '_id', as: 'k' } }, { $unwind: '$k' },
@@ -243,15 +307,16 @@ async function main() {
   }));
 
   // Beri dan cabut skin milik pemain (punya_skin)
-  app.post('/api/players/:id/skins', h(async (req, res) => res.status(201).json(await timSvc.tambahSkinPemain(req.params.id, req.body.id_skin))));
-  app.delete('/api/players/:id/skins/:idSkin', h(async (req, res) => res.json(await timSvc.cabutSkinPemain(req.params.id, req.params.idSkin))));
+  app.post('/api/players/:id/skins', cekPemain, h(async (req, res) => res.status(201).json(await timSvc.tambahSkinPemain(req.params.id, req.body.id_skin))));
+  app.delete('/api/players/:id/skins/:idSkin', cekPemain, h(async (req, res) => res.json(await timSvc.cabutSkinPemain(req.params.id, req.params.idSkin))));
 
   // ---------------- Match dan draft ----------------
-  app.post('/api/matches', h(async (req, res) => res.status(201).json(await svc.buatMatch(req.body))));
+  // analis: pemilik = dirinya; admin: pemilik mengikuti tim yang dipilih (lihat buatMatch)
+  app.post('/api/matches', h(async (req, res) => res.status(201).json(await svc.buatMatch(req.body, akses.lingkup(req.pelaku)))));
 
   // F9: daftar match (filter tanggal dan format, paginasi dengan $facet)
   app.get('/api/matches', h(async (req, res) => {
-    const filter = {};
+    const filter = akses.filterPemilik(req.pelaku);
     const dari = tanggal(req.query.dari), sampai = tanggal(req.query.sampai, true);
     if (dari || sampai) filter.tanggal_match = Object.assign(dari ? { $gte: dari } : {}, sampai ? { $lte: sampai } : {});
     if (req.query.id_format) filter.id_format = req.query.id_format;
@@ -278,24 +343,26 @@ async function main() {
   }));
 
   // Detail match = view v_match_lengkap (embedding)
-  app.get('/api/matches/:id', h(async (req, res) => {
+  app.get('/api/matches/:id', cekMatch, h(async (req, res) => {
     const m = await c('v_match_lengkap').findOne({ _id: req.params.id });
     if (!m) throw new AppError(404, 'Match tidak ditemukan.');
     const board = await c('v_draft_board').find({ id_match: req.params.id }).sort({ turn_number: 1 }).toArray();
     res.json({ match: m, board });
   }));
 
-  app.get('/api/matches/:id/state', h(async (req, res) => res.json(await svc.getState(req.params.id))));
-  app.post('/api/matches/:id/actions', h(async (req, res) => res.status(201).json(await svc.lakukanAksi(req.params.id, req.body))));
-  app.put('/api/matches/:id/actions/:turn', h(async (req, res) => res.json(await svc.ubahAksi(req.params.id, req.params.turn, req.body))));
-  app.post('/api/matches/:id/start', h(async (req, res) => res.json(await svc.mulaiMatch(req.params.id))));
-  app.delete('/api/matches/:id', h(async (req, res) => res.json(await svc.batalkanJadwal(req.params.id))));
-  app.delete('/api/matches/:id/actions/last', h(async (req, res) => res.json(await svc.batalkanAksiTerakhir(req.params.id))));
-  app.post('/api/matches/:id/finish', h(async (req, res) => res.json(await svc.tutupMatch(req.params.id, req.body.pemenang || null))));
+  app.get('/api/matches/:id/state', cekMatch, h(async (req, res) => res.json(await svc.getState(req.params.id))));
+  app.post('/api/matches/:id/actions', cekMatch, h(async (req, res) => res.status(201).json(await svc.lakukanAksi(req.params.id, req.body))));
+  app.put('/api/matches/:id/actions/:turn', cekMatch, h(async (req, res) => res.json(await svc.ubahAksi(req.params.id, req.params.turn, req.body))));
+  app.post('/api/matches/:id/start', cekMatch, h(async (req, res) => res.json(await svc.mulaiMatch(req.params.id))));
+  app.delete('/api/matches/:id', cekMatch, h(async (req, res) => res.json(await svc.batalkanJadwal(req.params.id))));
+  app.delete('/api/matches/:id/actions/last', cekMatch, h(async (req, res) => res.json(await svc.batalkanAksiTerakhir(req.params.id))));
+  app.post('/api/matches/:id/finish', cekMatch, h(async (req, res) => res.json(await svc.tutupMatch(req.params.id, req.body.pemenang || null))));
 
   // ---------------- Statistik (aggregation pipeline) ----------------
+  // Statistik analis hanya mencakup match miliknya (idMatchMilik = null untuk admin: semua match).
   app.get('/api/stats/ringkasan', h(async (req, res) => {
-    const [f] = await c('draft_action').aggregate([{
+    const ids = await akses.idMatchMilik(req.pelaku);
+    const [f] = await c('draft_action').aggregate([...akses.sebatas(ids, 'id_match'), {
       $facet: {
         ban: [{ $match: { tipe_aksi: 'BAN', status: 'Selesai' } }, { $count: 'n' }],
         pick: [{ $match: { tipe_aksi: 'PICK', status: 'Selesai' } }, { $count: 'n' }],
@@ -305,7 +372,7 @@ async function main() {
     }]).toArray();
     const n = (a) => (a.length ? a[0].n : 0);
     res.json({
-      total_match: await c('match').countDocuments({ status: 'Selesai' }),
+      total_match: await c('match').countDocuments(Object.assign({ status: 'Selesai' }, akses.filterPemilik(req.pelaku))),
       total_ban: n(f.ban), total_pick: n(f.pick), total_timeout: n(f.timeout), per_lane: f.lane,
     });
   }));
@@ -313,6 +380,7 @@ async function main() {
   app.get('/api/stats/hero', h(async (req, res) => {
     const tipe = req.query.tipe === 'PICK' ? 'PICK' : 'BAN';
     res.json(await c('draft_action').aggregate([
+      ...akses.sebatas(await akses.idMatchMilik(req.pelaku), 'id_match'),
       { $match: { tipe_aksi: tipe, id_hero: { $exists: true } } },
       { $group: { _id: '$id_hero', total: { $sum: 1 } } },
       { $lookup: { from: 'hero', localField: '_id', foreignField: '_id', as: 'h' } }, { $unwind: '$h' },
@@ -324,6 +392,7 @@ async function main() {
   // Pemakaian battle spell dan emblem pada pick
   const pemakaian = (koleksi, field, label) => h(async (req, res) => {
     res.json(await c('draft_action').aggregate([
+      ...akses.sebatas(await akses.idMatchMilik(req.pelaku), 'id_match'),
       { $match: { [field]: { $exists: true } } },
       { $group: { _id: '$' + field, total: { $sum: 1 } } },
       { $lookup: { from: koleksi, localField: '_id', foreignField: '_id', as: 'x' } }, { $unwind: '$x' },
@@ -336,12 +405,19 @@ async function main() {
 
   app.get('/api/stats/winrate', h(async (req, res) => {
     const min = angka(req.query.min, 10, 0, 100000);
+    if (!akses.admin(req.pelaku)) { // v_hero_stats menjumlah semua pemilik; analis memakai versi yang dibatasi
+      return res.json(await analisisSvc.winrateHero({
+        idPemain: await akses.idPemainMilik(req.pelaku), idMatch: await akses.idMatchMilik(req.pelaku),
+        min: Math.max(1, min), limit: angka(req.query.limit, 15, 1, 100),
+      }));
+    }
     res.json(await c('v_hero_stats').find({ total_match: { $gte: Math.max(1, min) } }, { projection: { nama_hero: 1, total_match: 1, total_menang: 1, win_rate: 1, avg_mmr: 1, total_ban: 1, total_pick: 1 } })
       .sort({ win_rate: -1 }).limit(angka(req.query.limit, 15, 1, 100)).toArray());
   }));
 
   app.get('/api/stats/bulanan', h(async (req, res) => {
     res.json(await c('match').aggregate([
+      { $match: akses.filterPemilik(req.pelaku) },
       { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$tanggal_match', timezone: 'Asia/Jakarta' } }, jumlah: { $sum: 1 } } },
       { $sort: { _id: 1 } },
     ]).toArray());
@@ -349,6 +425,7 @@ async function main() {
 
   app.get('/api/stats/durasi', h(async (req, res) => {
     res.json(await c('draft_action').aggregate([
+      ...akses.sebatas(await akses.idMatchMilik(req.pelaku), 'id_match'),
       { $match: { status: 'Selesai', durasi_detik: { $exists: true } } },
       { $lookup: { from: 'match', localField: 'id_match', foreignField: '_id', as: 'm' } }, { $unwind: '$m' },
       { $match: { 'm.mode': { $ne: 'Replay' } } }, // durasi hanya bermakna untuk draft Live
@@ -360,9 +437,9 @@ async function main() {
   }));
 
   // ---------------- Analisis per tim, turnamen, dan pemain (tahap 3) ----------------
-  app.get('/api/analisis/tim/:id', h(async (req, res) => res.json(await analisisSvc.analisisTim(req.params.id))));
-  app.get('/api/analisis/turnamen/:id', h(async (req, res) => res.json(await analisisSvc.analisisTurnamen(req.params.id))));
-  app.get('/api/analisis/pemain/:id', h(async (req, res) => res.json(await analisisSvc.analisisPemain(req.params.id))));
+  app.get('/api/analisis/tim/:id', cekTim, h(async (req, res) => res.json(await analisisSvc.analisisTim(req.params.id))));
+  app.get('/api/analisis/turnamen/:id', cekTurnamen, h(async (req, res) => res.json(await analisisSvc.analisisTurnamen(req.params.id))));
+  app.get('/api/analisis/pemain/:id', cekPemain, h(async (req, res) => res.json(await analisisSvc.analisisPemain(req.params.id))));
 
   // ---------------- Galat ----------------
   app.use('/api', (req, res) => res.status(404).json({ galat: 'Endpoint tidak ditemukan.' }));

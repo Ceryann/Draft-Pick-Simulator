@@ -6,7 +6,7 @@
  *   mongosh "mongodb://127.0.0.1:27017" --file db/draft_pick_mongo.js
  *
  * Skrip ini bisa dijalankan ulang dari nol: semua koleksi dan view dihapus lalu dibuat lagi.
- * Isinya: 17 koleksi, validator $jsonSchema, unique index, 3 view, dan data master.
+ * Isinya: 19 koleksi, validator $jsonSchema, unique index, 3 view, dan data master.
  *
  * Catatan sumber data:
  * - Hero (133 hero sampai Hirara, Juni 2026) dan role Utama/Sekunder diambil dari daftar hero
@@ -38,7 +38,7 @@ const D = db.getSiblingDB(NAMA_DB);
 [
   "draft_action", "team", "match", "draft_format", "punya_skin", "player_hero_stat",
   "player_backup", "player", "tim_master", "turnamen", "hero_skin", "hero_role", "hero", "role",
-  "server", "spell", "emblem",
+  "server", "spell", "emblem", "sesi", "pengguna",
 ].forEach((n) => D.getCollection(n).drop());
 
 // =====================================================================
@@ -70,8 +70,29 @@ function buatKoleksi(nama, properties, required, cek) {
 }
 
 // =====================================================================
-// 2. KOLEKSI + VALIDATOR (17 koleksi)
+// 2. KOLEKSI + VALIDATOR (19 koleksi)
 // =====================================================================
+// Tahap 5: akun dan sesi login. sandi_hash = hash scrypt (bukan sandi asli). sesi._id = SHA-256 dari token
+// di cookie, jadi isi koleksi ini tidak bisa dipakai untuk membajak sesi.
+buatKoleksi(
+  "pengguna",
+  {
+    username: { bsonType: "string", pattern: "^[a-z0-9][a-z0-9_.-]{2,29}$" },
+    nama: strNama(60),
+    sandi_hash: { bsonType: "string", minLength: 20 },
+    peran: { enum: ["admin", "analis"] },
+    aktif: bool,
+    dibuat: { bsonType: "date" },
+    terakhir_masuk: { bsonType: "date" },
+  },
+  ["username", "nama", "sandi_hash", "peran", "aktif", "dibuat"]
+);
+buatKoleksi(
+  "sesi",
+  { id_pengguna: str, dibuat: { bsonType: "date" }, kedaluwarsa: { bsonType: "date" } },
+  ["id_pengguna", "dibuat", "kedaluwarsa"]
+);
+
 buatKoleksi("server", { nama_server: str }, ["nama_server"]);
 
 buatKoleksi("role", { nama_role: str }, ["nama_role"]);
@@ -136,6 +157,7 @@ buatKoleksi(
   "turnamen",
   {
     nama_turnamen: strNama(80),
+    id_pemilik: str, // pengguna pemilik (tahap 5); nama turnamen unik per pemilik
     id_format: str,
     tanggal_mulai: { bsonType: "date" },
     tanggal_selesai: { bsonType: "date" },
@@ -156,7 +178,7 @@ buatKoleksi(
 // (Koleksi team di bawah adalah tim DI DALAM satu match: Blue/Red.)
 buatKoleksi(
   "tim_master",
-  { nama_tim: strNama(40), singkatan: strNama(10), aktif: bool },
+  { nama_tim: strNama(40), id_pemilik: str, singkatan: strNama(10), aktif: bool },
   ["nama_tim", "aktif"]
 );
 
@@ -227,6 +249,7 @@ buatKoleksi(
   "match",
   {
     id_format: str,
+    id_pemilik: str, // pengguna pemilik (tahap 5); sama dengan pemilik kedua tim di dalamnya
     id_turnamen: str,
     tahap: strNama(40), // mis. "Playoff"
     game_ke: { bsonType: "number", minimum: 1 }, // game ke-berapa dalam satu seri (Bo3, Bo5, ...)
@@ -310,8 +333,13 @@ D.hero_role.createIndex(
 );
 D.hero_skin.createIndex({ id_hero: 1 }, { name: "idx_skin_hero" });
 
-D.turnamen.createIndex({ nama_turnamen: 1 }, { unique: true, name: "uq_turnamen_nama", collation: BEDA_HURUF });
-D.tim_master.createIndex({ nama_tim: 1 }, { unique: true, name: "uq_tim_nama", collation: BEDA_HURUF });
+// Tahap 5: nama turnamen dan tim unik PER PEMILIK, jadi dua analis boleh sama-sama punya "ONIC".
+// Indeks gabungan ini juga mempercepat daftar tim dan turnamen milik satu pengguna (awalan id_pemilik).
+D.turnamen.createIndex({ id_pemilik: 1, nama_turnamen: 1 }, { unique: true, name: "uq_turnamen_nama", collation: BEDA_HURUF });
+D.tim_master.createIndex({ id_pemilik: 1, nama_tim: 1 }, { unique: true, name: "uq_tim_nama", collation: BEDA_HURUF });
+D.pengguna.createIndex({ username: 1 }, { unique: true, name: "uq_pengguna_username" });
+D.sesi.createIndex({ kedaluwarsa: 1 }, { expireAfterSeconds: 0, name: "idx_sesi_kedaluwarsa" }); // MongoDB menghapus sesi yang lewat
+D.sesi.createIndex({ id_pengguna: 1 }, { name: "idx_sesi_pengguna" });
 
 D.player.createIndex({ id_server: 1 }, { name: "idx_player_server" });
 D.player.createIndex({ nickname: 1 }, { name: "idx_player_nickname" });
@@ -328,6 +356,7 @@ D.punya_skin.createIndex({ id_player: 1, id_skin: 1 }, { unique: true, name: "uq
 
 D.match.createIndex({ id_format: 1 }, { name: "idx_match_format" });
 D.match.createIndex({ tanggal_match: -1 }, { name: "idx_match_tanggal" });
+D.match.createIndex({ id_pemilik: 1, tanggal_match: -1 }, { name: "idx_match_pemilik" });
 D.match.createIndex(
   { id_turnamen: 1, tahap: 1, game_ke: 1 },
   { name: "idx_match_turnamen", partialFilterExpression: { id_turnamen: { $type: "string" } } }
@@ -609,8 +638,9 @@ D.createView("v_match_lengkap", "match", [
 // =====================================================================
 print("Selesai. Isi database " + NAMA_DB + ":");
 [
-  "server", "role", "hero", "hero_role", "hero_skin", "spell", "emblem", "turnamen", "tim_master",
+  "pengguna", "sesi", "server", "role", "hero", "hero_role", "hero_skin", "spell", "emblem", "turnamen", "tim_master",
   "player", "player_backup", "player_hero_stat", "punya_skin", "draft_format", "match", "team", "draft_action",
 ].forEach((n) => print("  " + n.padEnd(18) + D.getCollection(n).countDocuments()));
 print("View: v_draft_board, v_hero_stats, v_match_lengkap");
-print("Data transaksi (turnamen, tim, player, match, dst.) kosong. Berikutnya: npm start");
+print("Data transaksi (turnamen, tim, player, match, dst.) dan akun pengguna kosong. Berikutnya: npm start,");
+print("lalu buka http://localhost:PORT untuk membuat akun admin pertama.");

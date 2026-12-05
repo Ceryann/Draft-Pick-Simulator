@@ -1,7 +1,7 @@
 # Draft Pick Simulator (Mobile Legends)
 
 Proyek mata kuliah Basis Data. Aplikasi web untuk mensimulasikan ban dan pick hero Mobile Legends,
-dengan seluruh data disimpan dan diolah di **MongoDB** (17 koleksi).
+dengan seluruh data disimpan dan diolah di **MongoDB** (19 koleksi).
 
 Sebelum sesi draft dimulai, pengguna **memilih format pertandingan** (Ranked Legend, Ranked Mythic,
 Tournament, Scrim Latihan). Urutan ban dan pick tiap format disimpan sebagai data di koleksi
@@ -217,6 +217,42 @@ lengkap dengan `explain()` yang membuktikan analisis pemain memakai `idx_action_
 - Perilaku diperiksa di browser (desktop 1280px dan ponsel 390px) dengan API tiruan di atas `fakeDb`. Tampilan visual
   dengan Bootstrap asli belum diperiksa karena CDN tidak terjangkau dari lingkungan pengembangan.
 
+## Autentikasi dan data per analis (tahap 5)
+
+Semua halaman dan endpoint `/api/*` (kecuali setup, login, dan logout) butuh login.
+
+- **Setup awal**: saat database belum punya pengguna, membuka aplikasi menampilkan form *Buat akun admin*. Lakukan ini
+  segera setelah `npm start`, sebab selama belum ada pengguna siapa pun yang bisa membuka alamat itu dapat membuat admin
+  pertama. Setelah itu tidak ada pendaftaran terbuka: admin membuat akun analis di halaman **Pengguna**.
+- **Peran**: `admin` mengelola data master (menu *Data Master*) dan akun, serta melihat data semua analis.
+  `analis` hanya melihat dan mengubah tim, pemain, turnamen, match, dan statistik miliknya.
+- **Kepemilikan**: field `id_pemilik` ada di tiga dokumen akar (`tim_master`, `turnamen`, `match`). Pemain mengikuti
+  timnya, langkah draft mengikuti match-nya. Tim Blue, tim Red, dan turnamen dalam satu match harus satu pemilik.
+  Data milik orang lain dijawab **404** (bukan 403) supaya keberadaannya tidak bisa ditebak. Nama tim dan turnamen
+  unik **per pemilik** (index `uq_tim_nama` dan `uq_turnamen_nama` kini gabungan `id_pemilik` + nama).
+- **Statistik**: ringkasan, hero, spell, emblem, durasi, bulanan, dan analisis hanya menghitung match milik analis.
+  Win rate hero untuk admin memakai view `v_hero_stats` (semua data); untuk analis memakai `winrateHero` di
+  `analisisService.js` yang bentuk hasilnya sama tetapi dibatasi pada pemain dan match miliknya.
+- **Sandi dan sesi**: sandi disimpan sebagai hash **scrypt** dengan salt acak (modul `crypto` bawaan Node, tanpa paket
+  tambahan). Login membuat sesi di koleksi `sesi`; yang disimpan hanya SHA-256 dari token, sedangkan token asli ada di
+  cookie `HttpOnly` + `SameSite=Lax`. Sesi berlaku `SESI_HARI` hari (bawaan 7) dan dibersihkan otomatis oleh TTL index
+  `idx_sesi_kedaluwarsa`. Ganti sandi, reset sandi, mengubah peran, dan menonaktifkan akun mencabut sesi terkait.
+- **Perlindungan lain**: 5 kali gagal login (per username + IP) mengunci 5 menit; pesan galat login sama untuk
+  username tidak ada dan sandi salah; permintaan pengubah data dari asal (`Origin`) lain ditolak; admin terakhir dan
+  akun sendiri tidak bisa dinonaktifkan atau diturunkan.
+- **Lewat HTTPS** (mis. dibuka dari luar komputer sendiri): isi `COOKIE_SECURE=true`, dan `TRUST_PROXY=true` bila di
+  belakang proxy. Batas percobaan login disimpan di memori proses, jadi hilang bila server dihidupkan ulang.
+
+**Database tahap 1-4 yang sudah berisi data**: jalankan `npm run migrasi` (tidak menghapus apa pun: membuat koleksi
+`pengguna` dan `sesi`, menambah `id_pemilik` ke validator, dan mengganti dua unique index menjadi per pemilik), lalu
+`npm start` dan buat admin pertama. Semua data lama otomatis menjadi milik admin itu. Database baru cukup `npm run seed`.
+Perhatian: `npm run seed` ikut mengosongkan `pengguna` dan `sesi`; `npm run bersihkan` tidak menyentuh akun.
+
+Pengujian: `test/authService.test.js` (hash, login, throttling, sesi, kelola akun, cookie, middleware) dan
+`test/akses.test.js` (isolasi data antar analis). Alur layar login diperiksa di browser dengan API tiruan;
+**Express dan MongoDB belum dijalankan** (jaringan pengembangan tertutup), jadi urutan middleware di `server.js` dan
+validator `pengguna`/`sesi` baru terbukti saat dijalankan sungguhan.
+
 ## Catatan
 
 - Skrip database dan logika backend sudah diuji dengan penguji tiruan, **belum dengan MongoDB sungguhan**.
@@ -227,4 +263,4 @@ lengkap dengan `explain()` yang membuktikan analisis pemain memakai `idx_action_
 - Statistik win rate dan MMR berasal dari `player_hero_stat`. Koleksi ini kosong pada awalnya dan terisi
   saat match ditutup dengan pemenang dicatat.
 - Setelah seed atau `npm run bersihkan`, koleksi `player` kosong. Isi roster lewat halaman Tim & Roster.
-- Autentikasi ditunda. Analisis belum punya filter periode atau tahap, dan belum membandingkan dua tim secara langsung.
+- Analisis belum punya filter periode atau tahap, dan belum membandingkan dua tim secara langsung.

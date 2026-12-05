@@ -138,9 +138,12 @@ async function timUntukRoster(id) {
   return t;
 }
 
-async function daftarTim() {
+// `pemilik` (tahap 5): id pengguna pemilik; kosong = semua tim (admin).
+const saringPemilik = (pemilik) => (pemilik ? { id_pemilik: pemilik } : {});
+
+async function daftarTim(pemilik) {
   const [tim, hitung] = await Promise.all([
-    c('tim_master').find({}).toArray(),
+    c('tim_master').find(saringPemilik(pemilik)).toArray(),
     c('player').aggregate([
       { $match: { id_tim: { $type: 'string' }, aktif: { $ne: false } } },
       { $group: { _id: '$id_tim', n: { $sum: 1 } } },
@@ -156,22 +159,24 @@ async function ambilTim(id) {
   return { tim, pemain };
 }
 
-async function buatTim(body) {
+async function buatTim(body, pemilik) {
   const nama = teksWajib(body.nama_tim, 'Nama tim', 40);
   const singkatan = teksOpsional(body.singkatan, 'Singkatan', 10);
-  await cekKembar('tim_master', 'nama_tim', nama, 'Tim "' + nama + '" sudah ada.');
+  // Nama tim unik per pemilik: dua analis boleh sama-sama punya "ONIC".
+  await cekKembar('tim_master', 'nama_tim', nama, 'Tim "' + nama + '" sudah ada.', { filter: saringPemilik(pemilik) });
   const doc = { _id: await idBerikut('tim_master', 'TIM', 3), nama_tim: nama, aktif: true };
+  if (pemilik) doc.id_pemilik = pemilik;
   if (singkatan) doc.singkatan = singkatan;
   await c('tim_master').insertOne(doc);
   return doc;
 }
 
 async function ubahTim(id, body) {
-  await timAda(id);
+  const lama = await timAda(id);
   const set = {}, unset = {};
   if (body.nama_tim !== undefined) {
     set.nama_tim = teksWajib(body.nama_tim, 'Nama tim', 40);
-    await cekKembar('tim_master', 'nama_tim', set.nama_tim, 'Tim "' + set.nama_tim + '" sudah ada.', { kecuali: id });
+    await cekKembar('tim_master', 'nama_tim', set.nama_tim, 'Tim "' + set.nama_tim + '" sudah ada.', { kecuali: id, filter: saringPemilik(lama.id_pemilik) });
   }
   if (body.singkatan !== undefined) {
     const s = teksOpsional(body.singkatan, 'Singkatan', 10);
@@ -328,9 +333,9 @@ async function turnamenAda(id) {
   return t;
 }
 
-async function daftarTurnamen() {
+async function daftarTurnamen(pemilik) {
   const [daftar, hitung] = await Promise.all([
-    c('turnamen').find({}).toArray(),
+    c('turnamen').find(saringPemilik(pemilik)).toArray(),
     c('match').aggregate([
       { $match: { id_turnamen: { $type: 'string' } } },
       { $group: { _id: '$id_turnamen', n: { $sum: 1 } } },
@@ -340,9 +345,10 @@ async function daftarTurnamen() {
   return urut(daftar.map((t) => Object.assign({}, t, { jumlah_match: n.get(t._id) || 0 })), 'nama_turnamen');
 }
 
-async function buatTurnamen(body) {
+async function buatTurnamen(body, pemilik) {
   const nama = teksWajib(body.nama_turnamen, 'Nama turnamen', 80);
   const doc = { _id: await idBerikut('turnamen', 'TRN', 3), nama_turnamen: nama, aktif: true };
+  if (pemilik) doc.id_pemilik = pemilik;
   const idFormat = await formatOpsional(body.id_format);
   if (idFormat) doc.id_format = idFormat;
   const mulai = tanggalOpsional(body.tanggal_mulai, 'Tanggal mulai');
@@ -350,7 +356,7 @@ async function buatTurnamen(body) {
   if (mulai) doc.tanggal_mulai = mulai;
   if (selesai) doc.tanggal_selesai = selesai;
   cekUrutanTanggal(doc);
-  await cekKembar('turnamen', 'nama_turnamen', nama, 'Turnamen "' + nama + '" sudah ada.');
+  await cekKembar('turnamen', 'nama_turnamen', nama, 'Turnamen "' + nama + '" sudah ada.', { filter: saringPemilik(pemilik) });
   await c('turnamen').insertOne(doc);
   return doc;
 }
@@ -361,7 +367,7 @@ async function ubahTurnamen(id, body) {
   const atur = (field, nilai) => { if (nilai === null) unset[field] = ''; else set[field] = nilai; };
   if (body.nama_turnamen !== undefined) {
     set.nama_turnamen = teksWajib(body.nama_turnamen, 'Nama turnamen', 80);
-    await cekKembar('turnamen', 'nama_turnamen', set.nama_turnamen, 'Turnamen "' + set.nama_turnamen + '" sudah ada.', { kecuali: id });
+    await cekKembar('turnamen', 'nama_turnamen', set.nama_turnamen, 'Turnamen "' + set.nama_turnamen + '" sudah ada.', { kecuali: id, filter: saringPemilik(lama.id_pemilik) });
   }
   if (body.id_format !== undefined) atur('id_format', await formatOpsional(body.id_format));
   if (body.tanggal_mulai !== undefined) atur('tanggal_mulai', tanggalOpsional(body.tanggal_mulai, 'Tanggal mulai'));

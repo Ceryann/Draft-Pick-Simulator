@@ -17,15 +17,23 @@ const warnaHero = (nama) => PALET[[...String(nama)].reduce((a, c) => a + c.charC
 // Keterangan tambahan satu pick: pemain, lane, skin, battle spell, emblem
 const infoPick = (a) => [a.pemain, a.lane, a.skin, a.spell, a.emblem && a.emblem + ' emblem'].filter(Boolean).map(esc).join(' · ');
 
+let pengguna = null; // akun yang sedang masuk: { _id, username, nama, peran }
+const admin_ = () => Boolean(pengguna) && pengguna.peran === 'admin';
+
 async function api(url, opt = {}) {
   const r = await fetch(url, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opt, opt.body ? { body: JSON.stringify(opt.body) } : {}));
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(data.galat || 'Permintaan gagal (' + r.status + ')'); e.status = r.status; throw e; }
+  if (!r.ok) {
+    // Sesi habis di tengah pemakaian: kembali ke layar masuk. Rute /api/auth/* menangani 401-nya sendiri (salah sandi, dsb.).
+    if (r.status === 401 && !url.startsWith('/api/auth/')) { pengguna = null; perbaruiNav(); layarMasuk(false, 'Sesi Anda berakhir. Silakan masuk lagi.'); const e = new Error(''); e.status = 401; throw e; }
+    const e = new Error(data.galat || 'Permintaan gagal (' + r.status + ')'); e.status = r.status; throw e;
+  }
   return data;
 }
 // Pengumuman untuk pembaca layar (elemen #pengumuman ada di index.html)
 const umumkan = (teks) => { const el = $('#pengumuman'); if (el) el.textContent = teks; };
 function toast(pesan, jenis = 'danger') {
+  if (!pesan) return; // galat sesi berakhir sudah ditangani layar masuk
   const el = document.createElement('div');
   el.className = 'toast align-items-center text-bg-' + jenis + ' border-0';
   el.innerHTML = '<div class="d-flex"><div class="toast-body">' + esc(pesan) + '</div><button class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>';
@@ -53,6 +61,7 @@ const rute = [
   [/^#\/?$/, beranda], [/^#\/setup$/, setup], [/^#\/draft\/([\w-]+)$/, draft],
   [/^#\/ringkasan\/([\w-]+)$/, ringkasan], [/^#\/lengkapi\/([\w-]+)$/, lengkapi], [/^#\/riwayat$/, riwayat], [/^#\/match\/([\w-]+)$/, detailMatch],
   [/^#\/pemain$/, daftarPemain], [/^#\/pemain\/([\w-]+)$/, profilPemain], [/^#\/admin$/, admin],
+  [/^#\/akun$/, halamanAkun], [/^#\/pengguna$/, halamanPengguna],
   [/^#\/tim$/, daftarTim], [/^#\/tim\/([\w-]+)$/, rosterTim], [/^#\/turnamen$/, halamanTurnamen],
   [/^#\/analisis(?:\/(tim|turnamen|pemain)(?:\/([\w-]+))?)?$/, halamanAnalisis],
 ];
@@ -65,14 +74,171 @@ async function navigasi() {
     const m = hash.match(re);
     if (m) {
       app.innerHTML = '<div class="text-center text-secondary py-5"><div class="spinner-border"></div></div>';
-      try { await fn(...m.slice(1)); } catch (e) { app.innerHTML = '<div class="alert alert-danger">' + esc(e.message) + '</div><a class="btn btn-outline-secondary" href="#/">Kembali</a>'; }
+      try { await fn(...m.slice(1)); } catch (e) { if (e.status === 401) return; app.innerHTML = '<div class="alert alert-danger">' + esc(e.message) + '</div><a class="btn btn-outline-secondary" href="#/">Kembali</a>'; }
       return;
     }
   }
   app.innerHTML = '<div class="alert alert-warning">Halaman tidak ditemukan.</div>';
 }
-window.addEventListener('hashchange', navigasi);
-window.addEventListener('load', navigasi);
+window.addEventListener('hashchange', () => { if (pengguna) navigasi(); });
+window.addEventListener('load', mulaiAplikasi);
+
+// ===================== AUTENTIKASI (tahap 5) =====================
+// Navbar: sembunyikan menu saat belum masuk; menu khusus admin hanya tampil untuk admin.
+function perbaruiNav() {
+  $('#menu').classList.toggle('d-none', !pengguna);
+  document.body.classList.toggle('belum-masuk', !pengguna);
+  $$('[data-admin]').forEach((el) => { el.hidden = !admin_(); });
+  if (pengguna) { $('#akun-nama').textContent = pengguna.nama; $('#akun-peran').textContent = pengguna.peran; }
+}
+async function mulaiAplikasi() {
+  $('#btn-keluar').addEventListener('click', keluar);
+  perbaruiNav(); // keadaan awal: belum masuk
+  try {
+    const st = await api('/api/auth/status');
+    if (st.perlu_setup) return layarMasuk(true);
+    const r = await api('/api/auth/saya');
+    pengguna = r.pengguna;
+    perbaruiNav();
+    navigasi();
+  } catch (e) {
+    if (e.status === 401) layarMasuk(false);
+    else app.innerHTML = '<div class="alert alert-danger">' + esc(e.message) + '</div>';
+  }
+}
+async function keluar() {
+  try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch (e) { /* tetap keluar di sisi layar */ }
+  pengguna = null; perbaruiNav();
+  location.hash = '#/';
+  layarMasuk(false);
+}
+
+// Layar masuk, atau setup akun admin pertama bila database belum punya pengguna.
+function layarMasuk(setup, pesan) {
+  if (bersihkan) { bersihkan(); bersihkan = null; }
+  document.title = (setup ? 'Setup' : 'Masuk') + ' · Draft Pick Simulator';
+  app.innerHTML = `
+    <div class="kartu-masuk">
+      <h1 class="mb-1">${setup ? 'Buat akun admin' : 'Masuk'}</h1>
+      <p class="text-secondary small mb-3">${setup
+        ? 'Belum ada akun. Akun pertama ini menjadi <b>admin</b>: mengelola data master dan akun analis. Data yang sudah ada sebelum tahap ini (tim, turnamen, match) otomatis menjadi miliknya.'
+        : 'Masuk untuk membuka tim, match, dan analisis Anda.'}</p>
+      ${pesan ? '<div class="alert alert-warning py-2 small" role="alert">' + esc(pesan) + '</div>' : ''}
+      <div id="galat-masuk" class="alert alert-danger py-2 small d-none" role="alert"></div>
+      <form id="form-masuk" novalidate>
+        <div class="mb-3"><label class="form-label small mb-1" for="f-user">Username</label>
+          <input class="form-control" id="f-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="30" autofocus>
+          ${setup ? '<div class="form-text">3-30 karakter: huruf kecil, angka, titik, garis bawah, atau strip.</div>' : ''}</div>
+        ${setup ? '<div class="mb-3"><label class="form-label small mb-1" for="f-nama">Nama tampilan <span class="text-secondary">(opsional)</span></label><input class="form-control" id="f-nama" name="nama" autocomplete="name" maxlength="60"></div>' : ''}
+        <div class="mb-3"><label class="form-label small mb-1" for="f-sandi">Sandi</label>
+          <input class="form-control" id="f-sandi" name="sandi" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required maxlength="128">
+          ${setup ? '<div class="form-text">Minimal 8 karakter.</div>' : ''}</div>
+        ${setup ? '<div class="mb-3"><label class="form-label small mb-1" for="f-ulang">Ulangi sandi</label><input class="form-control" id="f-ulang" name="ulang" type="password" autocomplete="new-password" required maxlength="128"></div>' : ''}
+        <button class="btn btn-info w-100" type="submit">${setup ? 'Buat akun dan masuk' : 'Masuk'}</button>
+      </form>
+    </div>`;
+  const f = $('#form-masuk'), galat = $('#galat-masuk');
+  const tampilGalat = (t) => { galat.textContent = t; galat.classList.remove('d-none'); };
+  f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    galat.classList.add('d-none');
+    if (setup && f.sandi.value !== f.ulang.value) return tampilGalat('Kedua sandi tidak sama.');
+    const tombol = $('button[type=submit]', f); tombol.disabled = true;
+    try {
+      const body = { username: f.username.value, sandi: f.sandi.value };
+      if (setup) body.nama = f.nama.value;
+      const r = await api(setup ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', body });
+      pengguna = r.pengguna; perbaruiNav();
+      document.title = 'Draft Pick Simulator';
+      if (setup && r.diserahkan) toast(r.diserahkan + ' data lama diserahkan ke akun ini.', 'success');
+      navigasi();
+    } catch (e) {
+      tombol.disabled = false;
+      if (setup && e.status === 409) return layarMasuk(false, e.message); // setup sudah dilakukan orang lain
+      tampilGalat(e.message);
+      f.sandi.value = ''; f.sandi.focus();
+    }
+  });
+}
+
+// Akun saya: info dan ganti sandi
+async function halamanAkun() {
+  app.innerHTML = `
+    <h2 class="h4">Akun saya</h2>
+    <p class="text-secondary">Masuk sebagai <b>${esc(pengguna.nama)}</b> (${esc(pengguna.username)}), peran <b>${esc(pengguna.peran)}</b>.
+      ${admin_() ? 'Sebagai admin Anda melihat data semua analis.' : 'Anda hanya melihat tim, turnamen, match, dan statistik milik Anda sendiri.'}</p>
+    <div class="card" style="max-width:460px"><div class="card-body">
+      <h5 class="card-title">Ganti sandi</h5>
+      <form id="form-sandi" class="vstack gap-2">
+        <input class="visually-hidden" name="username" autocomplete="username" value="${esc(pengguna.username)}" tabindex="-1" aria-hidden="true">
+        <div><label class="form-label small mb-0" for="s-lama">Sandi lama</label><input class="form-control" id="s-lama" name="lama" type="password" autocomplete="current-password" required maxlength="128"></div>
+        <div><label class="form-label small mb-0" for="s-baru">Sandi baru</label><input class="form-control" id="s-baru" name="baru" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></div>
+        <div><label class="form-label small mb-0" for="s-ulang">Ulangi sandi baru</label><input class="form-control" id="s-ulang" name="ulang" type="password" autocomplete="new-password" required maxlength="128"></div>
+        <div class="form-text">Setelah diganti, perangkat lain yang sedang masuk dengan akun ini otomatis keluar.</div>
+        <button class="btn btn-info align-self-start">Simpan sandi</button>
+      </form></div></div>`;
+  $('#form-sandi').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    if (f.baru.value !== f.ulang.value) return toast('Kedua sandi baru tidak sama.');
+    try {
+      const r = await api('/api/auth/sandi', { method: 'POST', body: { sandi_lama: f.lama.value, sandi_baru: f.baru.value } });
+      f.reset();
+      toast('Sandi diganti.' + (r.sesi_lain_dicabut ? ' ' + r.sesi_lain_dicabut + ' perangkat lain dikeluarkan.' : ''), 'success');
+    } catch (e) { toast(e.message); }
+  });
+}
+
+// Kelola pengguna (admin)
+async function halamanPengguna() {
+  if (!admin_()) throw new Error('Halaman ini khusus admin.');
+  const daftar = await api('/api/pengguna');
+  const tgl = (d) => (d ? fmtTgl(d) : '-');
+  app.innerHTML = `
+    <h2 class="h4">Pengguna</h2>
+    <p class="text-secondary small">Setiap analis hanya melihat data miliknya sendiri. Tidak ada pendaftaran terbuka: akun dibuat di sini. Menonaktifkan akun, mengubah peran, atau mereset sandi langsung mengeluarkan akun itu dari semua perangkat.</p>
+    <form id="form-pengguna" class="row g-2 mb-4 align-items-end">
+      <div class="col-md-2"><label class="form-label small mb-0">Username</label><input class="form-control form-control-sm" name="username" required maxlength="30" autocomplete="off" autocapitalize="none"></div>
+      <div class="col-md-3"><label class="form-label small mb-0">Nama</label><input class="form-control form-control-sm" name="nama" maxlength="60" autocomplete="off"></div>
+      <div class="col-md-3"><label class="form-label small mb-0">Sandi awal</label><input class="form-control form-control-sm" name="sandi" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></div>
+      <div class="col-md-2"><label class="form-label small mb-0">Peran</label><select class="form-select form-select-sm" name="peran"><option value="analis">analis</option><option value="admin">admin</option></select></div>
+      <div class="col-md-2"><button class="btn btn-info btn-sm w-100">Tambah akun</button></div>
+    </form>
+    <div class="table-responsive"><table class="table align-middle tabel-rapat"><thead><tr><th>Username</th><th>Nama</th><th>Peran</th><th>Aktif</th><th>Terakhir masuk</th><th>Reset sandi</th></tr></thead><tbody>
+      ${daftar.map((u) => `<tr data-id="${esc(u._id)}">
+        <td>${esc(u.username)}${u._id === pengguna._id ? ' <span class="badge text-bg-info">Anda</span>' : ''}</td>
+        <td>${esc(u.nama)}</td>
+        <td><select class="form-select form-select-sm" data-f="peran" aria-label="Peran ${esc(u.username)}" style="width:auto"><option${u.peran === 'analis' ? ' selected' : ''}>analis</option><option${u.peran === 'admin' ? ' selected' : ''}>admin</option></select></td>
+        <td><div class="form-check form-switch"><input class="form-check-input" type="checkbox" data-f="aktif" aria-label="Aktif ${esc(u.username)}"${u.aktif !== false ? ' checked' : ''}></div></td>
+        <td class="small text-secondary">${tgl(u.terakhir_masuk)}</td>
+        <td><div class="input-group input-group-sm" style="max-width:240px"><input class="form-control" type="password" data-f="sandi" placeholder="sandi baru" minlength="8" maxlength="128" autocomplete="new-password" aria-label="Sandi baru ${esc(u.username)}"><button class="btn btn-outline-info" data-aksi="reset">Reset</button></div></td>
+      </tr>`).join('')}
+    </tbody></table></div>`;
+
+  $('#form-pengguna').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      await api('/api/pengguna', { method: 'POST', body: { username: f.username.value, nama: f.nama.value, sandi: f.sandi.value, peran: f.peran.value } });
+      toast('Akun ditambahkan.', 'success');
+      await halamanPengguna();
+    } catch (e) { toast(e.message); }
+  });
+  const ubah = async (tr, body, ok) => {
+    try { await api('/api/pengguna/' + tr.dataset.id, { method: 'PUT', body }); toast(ok, 'success'); }
+    catch (e) { toast(e.message); }
+    await halamanPengguna(); // muat ulang supaya tampilan kembali sesuai data
+  };
+  $$('tr[data-id]').forEach((tr) => {
+    $('[data-f=peran]', tr).addEventListener('change', (ev) => ubah(tr, { peran: ev.target.value }, 'Peran diubah.'));
+    $('[data-f=aktif]', tr).addEventListener('change', (ev) => ubah(tr, { aktif: ev.target.checked }, ev.target.checked ? 'Akun diaktifkan.' : 'Akun dinonaktifkan.'));
+    $('[data-aksi=reset]', tr).addEventListener('click', () => {
+      const sandi = $('[data-f=sandi]', tr).value;
+      if (!sandi) return toast('Isi sandi baru lebih dulu.');
+      ubah(tr, { sandi }, 'Sandi direset.');
+    });
+  });
+}
 
 // ===================== 1. BERANDA =====================
 async function beranda() {
@@ -193,7 +359,7 @@ async function setup() {
     return;
   }
   let idFormat = null, mode = 'Live', jadwal = false;
-  const opsiTim = (sel) => '<option value="">- pilih tim -</option>' + timAktif.map((t) => `<option value="${esc(t._id)}"${sel === t._id ? ' selected' : ''}>${esc(t.nama_tim)} (${t.jumlah_pemain} pemain)</option>`).join('');
+  const opsiTim = (sel) => '<option value="">- pilih tim -</option>' + timAktif.map((t) => `<option value="${esc(t._id)}"${sel === t._id ? ' selected' : ''}>${esc(t.nama_tim)} (${t.jumlah_pemain} pemain)${t.pemilik ? ' · ' + esc(t.pemilik) : ''}</option>`).join('');
   const kolomSisi = (sisi, awal) => `
     <div class="col-md-6"><div class="papan bg-sisi-${warna(sisi)}">
       <h6 class="sisi-${warna(sisi)}">${sisi === 'BLUE' ? 'Blue Side' : 'Red Side'}</h6>
@@ -213,7 +379,7 @@ async function setup() {
           <div class="form-text" id="ket-mode">Mencatat draft yang sedang berlangsung. Waktu tiap giliran dicatat.</div></div>
         <div class="col-md-8"><div class="row g-2">
           <div class="col-md-6"><label class="form-label small mb-1">Turnamen (opsional)</label>
-            <select class="form-select" id="turnamen"><option value="">- tanpa turnamen -</option>${turnamenAktif.map((t) => `<option value="${esc(t._id)}">${esc(t.nama_turnamen)}</option>`).join('')}</select></div>
+            <select class="form-select" id="turnamen"><option value="">- tanpa turnamen -</option>${turnamenAktif.map((t) => `<option value="${esc(t._id)}">${esc(t.nama_turnamen)}${t.pemilik ? ' · ' + esc(t.pemilik) : ''}</option>`).join('')}</select></div>
           <div class="col-6 col-md-4"><label class="form-label small mb-1">Tahap</label>
             <input class="form-control" id="tahap" list="daftar-tahap" maxlength="40" placeholder="mis. Playoff" disabled>
             <datalist id="daftar-tahap">${TAHAP_UMUM.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
@@ -668,7 +834,7 @@ async function profilPemain(id) {
   const perHero = new Map();
   semuaSkin.filter((s) => !dimiliki.has(s._id)).forEach((s) => perHero.set(s.nama_hero, (perHero.get(s.nama_hero) || []).concat(s)));
   const opsiSkin = [...perHero].map(([h, daftar]) => `<optgroup label="${esc(h)}">${daftar.map((s) => `<option value="${esc(s._id)}">${esc(s.nama_skin)} (${esc(s.tier)})</option>`).join('')}</optgroup>`).join('');
-  const formSkin = !semuaSkin.length ? '<div class="small text-secondary mt-2">Belum ada skin di data master. Tambahkan lewat <a href="#/admin">Admin › Skin hero</a>.</div>'
+  const formSkin = !semuaSkin.length ? '<div class="small text-secondary mt-2">Belum ada skin di data master. ' + (admin_() ? 'Tambahkan lewat <a href="#/admin">Data Master › Skin hero</a>.' : 'Minta admin menambahkannya di data master.') + '</div>'
     : opsiSkin ? `<div class="input-group input-group-sm mt-3"><select class="form-select" id="skin-baru" aria-label="Skin yang akan ditambahkan"><option value="">- tambah skin -</option>${opsiSkin}</select><button class="btn btn-outline-info" id="skin-tambah">Tambah</button></div>`
       : '<div class="small text-secondary mt-2">Semua skin di data master sudah dimiliki.</div>';
   app.innerHTML = `
@@ -715,7 +881,7 @@ async function daftarTim() {
       ${tim.map((t) => `
         <div class="col-sm-6 col-lg-4"><a class="card format-card h-100 text-reset text-decoration-none${t.aktif === false ? ' opacity-50' : ''}" href="#/tim/${esc(t._id)}"><div class="card-body">
           <div class="d-flex justify-content-between align-items-start gap-2">
-            <h6 class="mb-1">${esc(t.nama_tim)}</h6>
+            <h6 class="mb-1">${esc(t.nama_tim)}${t.pemilik ? ` <span class="badge text-bg-dark border fw-normal">${esc(t.pemilik)}</span>` : ''}</h6>
             ${t.singkatan ? `<span class="badge text-bg-secondary">${esc(t.singkatan)}</span>` : ''}
           </div>
           <div class="small text-secondary">${t.jumlah_pemain} pemain aktif${t.aktif === false ? ' · <span class="text-warning">nonaktif</span>' : ''}</div>
@@ -1005,6 +1171,7 @@ function analisisPemainHtml(r) {
 
 // ===================== ADMIN (F1, F2) =====================
 async function admin() {
+  if (!admin_()) throw new Error('Halaman ini khusus admin.');
   const [heroes, roles, servers, formats, spells, emblems, skins] = await Promise.all([
     api('/api/heroes?semua=1'), api('/api/roles'), api('/api/servers'), api('/api/formats?semua=1'), api('/api/spells'), api('/api/emblems'), api('/api/master/hero_skin'),
   ]);

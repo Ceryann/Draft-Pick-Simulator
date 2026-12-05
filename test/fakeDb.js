@@ -1,7 +1,7 @@
 'use strict';
 /*
  * Database tiruan dalam memori, hanya untuk tes. Mendukung operasi yang dipakai timService,
- * draftService, dan idBerikut: find/findOne/countDocuments/insertOne/insertMany/updateOne (termasuk
+ * draftService, dan idBerikut: find/findOne/countDocuments/insertOne/insertMany/updateMany/updateOne (termasuk
  * $set, $unset, $inc, $setOnInsert, upsert)/deleteOne/deleteMany dan aggregate (dijalankan oleh
  * miniAggregate.js). View v_draft_board dihitung dari koleksi dasarnya. Unique index ditiru lewat opsi
  * { unik: { koleksi: fn atau [fn, ...] } }; fn(doc) mengembalikan kunci keunikan, atau null bila tidak
@@ -94,6 +94,11 @@ function buatDb(opsi = {}) {
         Object.assign(d, salin(upd.$set || {}));
         Object.keys(upd.$unset || {}).forEach((k) => delete d[k]);
         return { matchedCount: 1 };
+      },
+      updateMany: async (filter, upd) => {
+        const kena = docs.filter((d) => cocok(d, filter));
+        kena.forEach((d) => { Object.assign(d, salin(upd.$set || {})); });
+        return { matchedCount: kena.length, modifiedCount: kena.length };
       },
       deleteOne: async (filter) => { const i = docs.findIndex((x) => cocok(x, filter)); if (i >= 0) docs.splice(i, 1); return { deletedCount: i >= 0 ? 1 : 0 }; },
       deleteMany: async (filter) => { let n = 0; for (let i = docs.length - 1; i >= 0; i--) if (cocok(docs[i], filter)) { docs.splice(i, 1); n++; } return { deletedCount: n }; },

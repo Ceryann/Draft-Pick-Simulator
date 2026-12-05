@@ -241,6 +241,38 @@ const KOSONG = { n: 0, dicatat: 0, menang: 0 };
 const facet = async (koleksi, pipa) => (await db.collection(koleksi).aggregate(pipa).toArray())[0] || {};
 
 // ---------------------------------------------------------------------
+// Win rate hero yang dibatasi pada data satu pemilik (tahap 5)
+// ---------------------------------------------------------------------
+// v_hero_stats menjumlah seluruh pemain dan seluruh match, jadi tidak bisa dipakai untuk analis yang hanya boleh
+// melihat datanya sendiri. Fungsi ini menghasilkan bentuk yang sama (nama_hero, total_match, total_menang, win_rate,
+// avg_mmr, total_ban, total_pick) dari pemain dan match milik analis itu. Penjumlahan dilakukan di MongoDB lewat
+// $group; penggabungan hasil ban/pick dengan statistik pemain dilakukan di Node.
+async function winrateHero({ idPemain, idMatch, min = 1, limit = 15 }) {
+  const [stat, aksi, hero] = await Promise.all([
+    db.collection('player_hero_stat').aggregate([
+      { $match: { id_player: { $in: idPemain } } },
+      { $group: { _id: '$id_hero', total_match: { $sum: '$total_match_hero' }, total_menang: { $sum: '$total_menang' }, mmr: { $sum: '$mmr_hero' }, n: { $sum: 1 } } },
+    ]).toArray(),
+    db.collection('draft_action').aggregate([
+      { $match: { id_match: { $in: idMatch }, id_hero: { $type: 'string' } } },
+      { $group: { _id: { hero: '$id_hero', tipe: '$tipe_aksi' }, n: { $sum: 1 } } },
+    ]).toArray(),
+    db.collection('hero').find({}).toArray(),
+  ]);
+  const nama = new Map(hero.map((h) => [h._id, h.nama_hero]));
+  const jumlah = (id, tipe) => aksi.filter((x) => x._id.hero === id && x._id.tipe === tipe).reduce((s, x) => s + x.n, 0);
+  return stat
+    .filter((x) => x.total_match >= min && nama.has(x._id))
+    .map((x) => ({
+      _id: x._id, nama_hero: nama.get(x._id), total_match: x.total_match, total_menang: x.total_menang,
+      win_rate: persen(x.total_menang, x.total_match), avg_mmr: Math.round(x.mmr / x.n),
+      total_ban: jumlah(x._id, 'BAN'), total_pick: jumlah(x._id, 'PICK'),
+    }))
+    .sort((a, b) => b.win_rate - a.win_rate || a.nama_hero.localeCompare(b.nama_hero))
+    .slice(0, limit);
+}
+
+// ---------------------------------------------------------------------
 // Analisis
 // ---------------------------------------------------------------------
 async function analisisTim(id) {
@@ -309,6 +341,6 @@ async function analisisPemain(id) {
 }
 
 module.exports = {
-  init, analisisTim, analisisTurnamen, analisisPemain, persen,
+  init, analisisTim, analisisTurnamen, analisisPemain, winrateHero, persen,
   pipelineTimMatch, pipelineTimDraft, pipelineTurnamenMatch, pipelineTurnamenHero, pipelinePemain,
 };
