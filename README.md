@@ -58,6 +58,9 @@ Perubahan terbaru: koleksi `turnamen` dan `tim_master`, field `id_tim` dan `akti
 lane utama menjadi opsional), serta `mode`, `id_turnamen`, `tahap`, `game_ke` di `match` dan `id_tim_master` di `team`.
 Tahap 2 melonggarkan validator `draft_action` (pick tidak lagi wajib pemain dan lane) dan menambah turnamen ke view
 `v_match_lengkap`, jadi **seed ulang** (`npm run seed`) juga perlu bila database dibuat sebelum tahap ini.
+Tahap 3 (analisis) tidak mengubah skema; ia hanya menambah index `idx_action_player` di `draft_action`. Database tahap 2
+tetap berjalan tanpa seed ulang, tetapi analisis pemain akan memindai seluruh `draft_action` sampai index itu dibuat
+(`npm run seed` akan membuatnya, atau jalankan `db.draft_action.createIndex({ id_player: 1 }, { name: "idx_action_player", partialFilterExpression: { id_player: { $type: "string" } } })`).
 
 ## Konfigurasi (.env)
 
@@ -87,7 +90,8 @@ db/draft_pick_queries.js   contoh CRUD, operator, aggregation C1-C11, view, expl
 server/server.js           endpoint Express (master, match, draft, riwayat, statistik)
 server/draftService.js     match (Live/Replay/Terjadwal), langkah draft, lengkapi pick, undo, tutup match
 server/timService.js       turnamen, tim permanen, roster (termasuk tempel banyak pemain)
-test/                      tes node:test dan database tiruan dalam memori
+server/analisisService.js  analisis per tim, turnamen, dan pemain (aggregation pipeline)
+test/                      tes node:test, database tiruan dalam memori, dan evaluator aggregation kecil (miniAggregate.js)
 public/                    antarmuka (HTML + Bootstrap + JavaScript biasa)
 ```
 
@@ -179,11 +183,37 @@ pemain-hero dihitung dari pick yang pemainnya terisi, dan ikut disesuaikan bila 
 **Durasi** draft dan durasi per giliran hanya dicatat untuk match Live; match Replay tidak punya durasi dan tidak
 masuk statistik durasi. Match Terjadwal bisa dibatalkan (dihapus) selama belum dimulai.
 
+## Analisis (tahap 3)
+
+Menu **Analisis** punya tiga tampilan; tautannya juga ada di halaman Tim & Roster, Turnamen, dan Profil pemain.
+
+| Tampilan | Isi | Endpoint |
+| --- | --- | --- |
+| Tim | match, menang-kalah, win rate (total dan per sisi Blue/Red), hasil melawan tiap tim, hero yang di-ban dan di-pick tim itu, hero yang di-ban dan di-pick lawan terhadapnya, win rate per lane dan per pemain | `GET /api/analisis/tim/:id` |
+| Turnamen | status match, match per tahap, kemenangan Blue vs Red, klasemen, hero paling sering di-ban dan di-pick, win rate pick, presence hero | `GET /api/analisis/turnamen/:id` |
+| Pemain | pick, menang-kalah, hero pool, lane, battle spell dan emblem favorit, pick terbaru beserta hasilnya | `GET /api/analisis/pemain/:id` |
+
+Aturan hitung:
+
+- Hanya match berstatus **Selesai**. Langkah Timeout tidak dihitung karena tidak punya hero.
+- **Win rate = menang / match yang pemenangnya dicatat.** Match tanpa pemenang tidak dihitung sebagai kalah; jumlahnya
+  ditampilkan sebagai "pemenang belum dicatat". Angka kecil di sebelah persen adalah jumlah match yang dicatat, supaya
+  win rate dari 1 atau 2 match tidak terbaca seperti angka yang kuat.
+- Detail per lane dan per pemain hanya mencakup pick yang lane atau pemainnya sudah diisi (lewat Lengkapi pick).
+- Presence = persen match selesai di turnamen yang memuat hero itu, sebagai ban atau pick.
+
+Semua angka dihitung di MongoDB, bukan di Node: `$lookup` + `$unwind`, `$addFields` dengan `$cond`, `$facet`
+(satu join, banyak hasil), `$group`, dan `$project`. Versi mongosh-nya ada di `db/draft_pick_queries.js` bagian **F1-F3**,
+lengkap dengan `explain()` yang membuktikan analisis pemain memakai `idx_action_player`.
+
 ## Catatan
 
 - Skrip database dan logika backend sudah diuji dengan penguji tiruan, **belum dengan MongoDB sungguhan**.
   Jalankan `npm run seed` dan `npm run queries` lebih dulu dan perhatikan galat apa pun.
+  Khusus analisis: pipeline dijalankan di tes oleh `test/miniAggregate.js`, evaluator kecil yang hanya
+  memahami tahap dan operator yang dipakai. Ia memeriksa logika dan hasil hitungan, **bukan** sintaks atau perilaku
+  MongoDB yang asli, jadi `npm run queries` (F1-F3) dan halaman Analisis tetap perlu dicoba di MongoDB sungguhan.
 - Statistik win rate dan MMR berasal dari `player_hero_stat`. Koleksi ini kosong pada awalnya dan terisi
   saat match ditutup dengan pemenang dicatat.
 - Setelah seed atau `npm run bersihkan`, koleksi `player` kosong. Isi roster lewat halaman Tim & Roster.
-- Tahap berikutnya (analisis per tim, turnamen, dan pemain) belum dibuat. Autentikasi juga ditunda.
+- Autentikasi ditunda. Analisis belum punya filter periode atau tahap, dan belum membandingkan dua tim secara langsung.

@@ -2,11 +2,13 @@
 /*
  * Database tiruan dalam memori, hanya untuk tes. Mendukung operasi yang dipakai timService,
  * draftService, dan idBerikut: find/findOne/countDocuments/insertOne/insertMany/updateOne (termasuk
- * $set, $unset, $inc, $setOnInsert, upsert)/deleteOne/deleteMany dan aggregate ($match + $group dengan
- * $sum). View v_draft_board dihitung dari koleksi dasarnya. Unique index ditiru lewat opsi
+ * $set, $unset, $inc, $setOnInsert, upsert)/deleteOne/deleteMany dan aggregate (dijalankan oleh
+ * miniAggregate.js). View v_draft_board dihitung dari koleksi dasarnya. Unique index ditiru lewat opsi
  * { unik: { koleksi: fn atau [fn, ...] } }; fn(doc) mengembalikan kunci keunikan, atau null bila tidak
  * berlaku. Pemeriksaan berlaku juga saat updateOne.
  */
+
+const { jalankan } = require('./miniAggregate');
 
 function cocok(doc, filter) {
   return Object.entries(filter || {}).every(([k, v]) => {
@@ -95,23 +97,8 @@ function buatDb(opsi = {}) {
       },
       deleteOne: async (filter) => { const i = docs.findIndex((x) => cocok(x, filter)); if (i >= 0) docs.splice(i, 1); return { deletedCount: i >= 0 ? 1 : 0 }; },
       deleteMany: async (filter) => { let n = 0; for (let i = docs.length - 1; i >= 0; i--) if (cocok(docs[i], filter)) { docs.splice(i, 1); n++; } return { deletedCount: n }; },
-      aggregate: (pipa) => {
-        let hasil = docs.map(salin);
-        pipa.forEach((tahap) => {
-          if (tahap.$match) hasil = hasil.filter((d) => cocok(d, tahap.$match));
-          else if (tahap.$group) {
-            const { _id: kunciGrup, ...jumlah } = tahap.$group, m = new Map();
-            hasil.forEach((d) => {
-              const k = typeof kunciGrup === 'string' ? d[kunciGrup.slice(1)] : null;
-              const g = m.get(k) || Object.assign({ _id: k }, ...Object.keys(jumlah).map((n) => ({ [n]: 0 })));
-              Object.entries(jumlah).forEach(([n, { $sum }]) => { g[n] += typeof $sum === 'string' ? (d[$sum.slice(1)] || 0) : $sum; });
-              m.set(k, g);
-            });
-            hasil = [...m.values()];
-          } else throw new Error('Tahap aggregate tiruan belum didukung');
-        });
-        return { toArray: async () => hasil };
-      },
+      // Pipeline dijalankan oleh miniAggregate (evaluator kecil, lihat test/miniAggregate.js)
+      aggregate: (pipa) => ({ toArray: async () => jalankan(docs.map(salin), pipa, (n) => (vista[n] ? vista[n]() : ambil(n))) }),
     };
   }
   return { collection: koleksi, data };

@@ -52,6 +52,7 @@ const rute = [
   [/^#\/ringkasan\/([\w-]+)$/, ringkasan], [/^#\/lengkapi\/([\w-]+)$/, lengkapi], [/^#\/riwayat$/, riwayat], [/^#\/match\/([\w-]+)$/, detailMatch],
   [/^#\/pemain$/, daftarPemain], [/^#\/pemain\/([\w-]+)$/, profilPemain], [/^#\/admin$/, admin],
   [/^#\/tim$/, daftarTim], [/^#\/tim\/([\w-]+)$/, rosterTim], [/^#\/turnamen$/, halamanTurnamen],
+  [/^#\/analisis(?:\/(tim|turnamen|pemain)(?:\/([\w-]+))?)?$/, halamanAnalisis],
 ];
 async function navigasi() {
   if (bersihkan) { bersihkan(); bersihkan = null; }
@@ -629,7 +630,7 @@ async function daftarPemain() {
 async function profilPemain(id) {
   const { player: p, skin, stat } = await api('/api/players/' + id);
   app.innerHTML = `
-    <a href="#/pemain" class="small">‹ Pemain</a>
+    <a href="#/pemain" class="small">‹ Pemain</a> · <a href="#/analisis/pemain/${esc(p._id)}" class="small">Analisis pemain</a>
     <h2 class="h4 mt-2">${esc(p.nickname)}</h2>
     <p class="text-secondary">${[p.nama_tim, p.nama_server, p.rank, p.lane_utama && 'lane utama ' + p.lane_utama].filter(Boolean).map(esc).join(' · ') || 'Belum ada keterangan.'}</p>
     <div class="row g-3"><div class="col-lg-7"><div class="card"><div class="card-body"><h6>Statistik per hero</h6>
@@ -688,7 +689,7 @@ async function rosterTim(id) {
         ${hasil.dilewati.map((d) => `<li>Baris ${d.no}: <code>${esc(d.nickname)}</code> · ${esc(d.alasan)}</li>`).join('')}</ul></div>` : ''}`;
 
     app.innerHTML = `
-      <a href="#/tim" class="small">‹ Tim</a>
+      <a href="#/tim" class="small">‹ Tim</a> · <a href="#/analisis/tim/${esc(id)}" class="small">Analisis tim</a>
       <form id="form-tim" class="row g-2 my-2 align-items-end">
         <div class="col-md-5"><label class="form-label small mb-0">Nama tim</label><input class="form-control" name="nama_tim" value="${esc(tim.nama_tim)}" required maxlength="40"></div>
         <div class="col-6 col-md-2"><label class="form-label small mb-0">Singkatan</label><input class="form-control" name="singkatan" value="${esc(tim.singkatan || '')}" maxlength="10"></div>
@@ -807,7 +808,7 @@ async function halamanTurnamen() {
         <td><select class="form-select form-select-sm" data-f="id_format">${optFormat(t.id_format)}</select></td>
         <td><input class="form-control form-control-sm" type="date" data-f="tanggal_mulai" value="${tglInput(t.tanggal_mulai)}"></td>
         <td><input class="form-control form-control-sm" type="date" data-f="tanggal_selesai" value="${tglInput(t.tanggal_selesai)}"></td>
-        <td>${t.jumlah_match}</td>
+        <td>${t.jumlah_match}${t.jumlah_match ? ` <a class="small ms-1" href="#/analisis/turnamen/${esc(t._id)}">analisis</a>` : ''}</td>
         <td><div class="form-check form-switch"><input class="form-check-input" type="checkbox" data-f="aktif" ${t.aktif === false ? '' : 'checked'}></div></td>
         ${tombolBaris}</tr>`).join('') || '<tr><td colspan="7" class="text-secondary">Belum ada turnamen.</td></tr>'}
     </tbody></table></div>`;
@@ -834,6 +835,117 @@ async function halamanTurnamen() {
       } catch (er) { toast(er.message); }
     });
   });
+}
+
+// ===================== ANALISIS (tahap 3) =====================
+// Angka dihitung oleh MongoDB (server/analisisService.js). Win rate = menang / match yang pemenangnya dicatat.
+const fmtWr = (wr, dicatat) => (wr == null ? '<span class="text-secondary">-</span>' : `<b>${wr}%</b> <span class="small text-secondary">(${dicatat} dicatat)</span>`);
+const kartuAngka = (label, nilai, ket) => `<div class="col-6 col-md-3"><div class="card h-100"><div class="card-body py-3 text-center">
+  <div class="stat-angka">${nilai}</div><div class="small text-secondary">${esc(label)}</div>${ket ? `<div class="small text-secondary">${ket}</div>` : ''}</div></div></div>`;
+const barDaftar = (rows, gradien, label = 'hero') => {
+  const maks = Math.max(1, ...rows.map((r) => r.n));
+  return rows.map((r) => `<div class="d-flex align-items-center gap-2 mb-1"><div style="width:96px" class="small text-truncate" title="${esc(r[label])}">${esc(r[label])}</div>
+    <div class="flex-grow-1 bg-body-secondary rounded" style="height:16px"><div class="rounded" style="height:16px;width:${(r.n / maks) * 100}%;background:${gradien}"></div></div><div class="small" style="width:28px">${r.n}</div></div>`).join('') || '<div class="text-secondary small">Belum ada data.</div>';
+};
+const GRAD = { ban: 'linear-gradient(90deg,#be123c,#ff5470)', pick: 'linear-gradient(90deg,#7c3aed,#c026d3)', info: 'linear-gradient(90deg,#4f46e5,#4cc2ff)' };
+const kartuIsi = (judul, isi, kolom = 'col-md-6') => `<div class="${kolom}"><div class="card h-100"><div class="card-body"><h6>${judul}</h6>${isi}</div></div></div>`;
+const tabelAnalisis = (kepala, baris, kosong = 'Belum ada data.') => `<div class="table-responsive"><table class="table table-sm tabel-rapat mb-0"><thead><tr>${kepala.map((k) => `<th>${k}</th>`).join('')}</tr></thead><tbody>
+  ${baris.map((b) => `<tr>${b.map((x) => `<td>${x}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${kepala.length}" class="text-secondary">${kosong}</td></tr>`}</tbody></table></div>`;
+const menKal = (r) => `${r.menang} – ${r.kalah}`;
+const belumAda = (teks) => `<div class="alert alert-secondary mt-3">${teks}</div>`;
+
+async function halamanAnalisis(jenis, id) {
+  const SUMBER = {
+    tim: { label: 'Tim', url: '/api/tim', nama: (x) => x.nama_tim },
+    turnamen: { label: 'Turnamen', url: '/api/turnamen', nama: (x) => x.nama_turnamen },
+    pemain: { label: 'Pemain', url: '/api/players', nama: (x) => x.nickname + (x.nama_tim ? ' (' + x.nama_tim + ')' : '') },
+  };
+  jenis = SUMBER[jenis] ? jenis : 'tim';
+  const s = SUMBER[jenis];
+  const daftar = await api(s.url);
+  app.innerHTML = `
+    <h2 class="h4 mb-1">Analisis</h2>
+    <p class="text-secondary small">Dihitung dari match yang sudah selesai. Win rate memakai match yang pemenangnya sudah dicatat, jadi match tanpa pemenang tidak dianggap kalah.</p>
+    <ul class="nav nav-tabs mb-3">${Object.keys(SUMBER).map((k) => `<li class="nav-item"><a class="nav-link${k === jenis ? ' active' : ''}" href="#/analisis/${k}">${SUMBER[k].label}</a></li>`).join('')}</ul>
+    <div class="row g-2 mb-3"><div class="col-md-5"><select class="form-select" id="pilih-analisis" aria-label="Pilih ${esc(s.label)}">
+      <option value="">- pilih ${esc(s.label.toLowerCase())} -</option>
+      ${daftar.map((x) => `<option value="${esc(x._id)}"${x._id === id ? ' selected' : ''}>${esc(s.nama(x))}</option>`).join('')}</select></div></div>
+    <div id="hasil-analisis"></div>`;
+  $('#pilih-analisis').addEventListener('change', (e) => { location.hash = '#/analisis/' + jenis + (e.target.value ? '/' + e.target.value : ''); });
+
+  const isi = $('#hasil-analisis');
+  if (!daftar.length) { isi.innerHTML = belumAda(`Belum ada ${esc(s.label.toLowerCase())}. Buat dulu lewat menu ${jenis === 'turnamen' ? '<a href="#/turnamen">Turnamen</a>' : '<a href="#/tim">Tim &amp; Roster</a>'}.`); return; }
+  if (!id) { isi.innerHTML = belumAda('Pilih ' + esc(s.label.toLowerCase()) + ' untuk melihat analisisnya.'); return; }
+  isi.innerHTML = '<div class="text-center text-secondary py-4"><div class="spinner-border"></div></div>';
+  const r = await api('/api/analisis/' + jenis + '/' + encodeURIComponent(id));
+  isi.innerHTML = { tim: analisisTimHtml, turnamen: analisisTurnamenHtml, pemain: analisisPemainHtml }[jenis](r);
+}
+
+function analisisTimHtml(r) {
+  const k = r.ringkasan;
+  if (!k.main) return belumAda(`<b>${esc(r.tim.nama_tim)}</b> belum punya match yang selesai. <a class="alert-link" href="#/setup">Buat match</a>.`);
+  const sisi = (nama, cls, x) => `<div class="col-md-6"><div class="papan bg-sisi-${cls}"><h6 class="sisi-${cls}">${nama}</h6>
+    <div>${x.main} match · menang–kalah ${menKal(x)}</div><div class="small">Win rate ${fmtWr(x.win_rate, x.dicatat)}</div></div></div>`;
+  return `
+    <h3 class="h5">${esc(r.tim.nama_tim)} ${r.tim.aktif ? '' : '<span class="badge text-bg-secondary">nonaktif</span>'}</h3>
+    <div class="row g-3 mb-3">
+      ${kartuAngka('Match selesai', k.main)}${kartuAngka('Menang – kalah', menKal(k))}
+      ${kartuAngka('Win rate', k.win_rate == null ? '-' : k.win_rate + '%')}
+      ${kartuAngka('Pemenang belum dicatat', k.main - k.dicatat)}
+    </div>
+    <div class="row g-3 mb-3">${sisi('Saat di Blue side', 'blue', r.per_sisi.BLUE)}${sisi('Saat di Red side', 'red', r.per_sisi.RED)}</div>
+    <div class="row g-3">
+      ${kartuIsi('Hero yang sering mereka ban', barDaftar(r.ban_sendiri, GRAD.ban))}
+      ${kartuIsi('Hero yang sering di-ban lawan terhadap mereka', barDaftar(r.ban_lawan, GRAD.ban))}
+      ${kartuIsi('Hero andalan (pick)', tabelAnalisis(['Hero', 'Pick', 'Win rate'], r.pick_sendiri.map((x) => [esc(x.hero), x.n, fmtWr(x.win_rate, x.dicatat)])))}
+      ${kartuIsi('Hero yang sering dipick lawan', barDaftar(r.pick_lawan, GRAD.info))}
+      ${kartuIsi('Per lane', tabelAnalisis(['Lane', 'Pick', 'Win rate'], r.per_lane.map((x) => [esc(x.lane), x.n, fmtWr(x.win_rate, x.dicatat)]), 'Isi lane lewat halaman Lengkapi pick.'))}
+      ${kartuIsi('Per pemain', tabelAnalisis(['Pemain', 'Pick', 'Win rate'], r.per_pemain.map((x) => [`<a href="#/analisis/pemain/${esc(x._id)}">${esc(x.nickname)}</a>`, x.n, fmtWr(x.win_rate, x.dicatat)]), 'Isi pemain lewat halaman Lengkapi pick.'))}
+      ${kartuIsi('Lawan yang pernah dihadapi', tabelAnalisis(['Lawan', 'Match', 'Menang – kalah', 'Win rate'], r.lawan.map((x) => [esc(x.nama_tim), x.main, menKal(x), fmtWr(x.win_rate, x.dicatat)])), 'col-12')}
+    </div>`;
+}
+
+function analisisTurnamenHtml(r) {
+  const k = r.ringkasan;
+  if (!k.selesai) return belumAda(`<b>${esc(r.turnamen.nama_turnamen)}</b> belum punya match yang selesai${k.total ? ` (${k.total} match masih berjalan atau terjadwal)` : ''}.`);
+  const pctSisi = (n) => (r.sisi.dicatat ? Math.round((n / r.sisi.dicatat) * 1000) / 10 + '%' : '-');
+  return `
+    <h3 class="h5">${esc(r.turnamen.nama_turnamen)} ${r.turnamen.aktif ? '' : '<span class="badge text-bg-secondary">nonaktif</span>'}</h3>
+    <div class="row g-3 mb-3">
+      ${kartuAngka('Match selesai', k.selesai, k.total > k.selesai ? (k.total - k.selesai) + ' belum selesai' : '')}
+      ${kartuAngka('Blue menang', r.sisi.BLUE, pctSisi(r.sisi.BLUE))}${kartuAngka('Red menang', r.sisi.RED, pctSisi(r.sisi.RED))}
+      ${kartuAngka('Pemenang dicatat', r.sisi.dicatat, 'dari ' + k.selesai + ' match')}
+    </div>
+    <div class="row g-3">
+      ${kartuIsi('Klasemen (menang–kalah)', tabelAnalisis(['Tim', 'Match', 'Menang – kalah', 'Win rate'], r.klasemen.map((x) => [`<a href="#/analisis/tim/${esc(x._id)}">${esc(x.nama_tim)}</a>`, x.main, menKal(x), fmtWr(x.win_rate, x.dicatat)])), 'col-lg-7')}
+      ${kartuIsi('Match per tahap', r.per_tahap.map((x) => `<span class="badge text-bg-secondary me-1 mb-1">${esc(x.tahap)}: ${x.n}</span>`).join('') || '<span class="text-secondary small">-</span>', 'col-lg-5')}
+      ${kartuIsi('Hero paling sering di-ban', barDaftar(r.ban_teratas, GRAD.ban))}
+      ${kartuIsi('Hero paling sering di-pick', tabelAnalisis(['Hero', 'Pick', 'Win rate'], r.pick_teratas.map((x) => [esc(x.hero), x.n, fmtWr(x.win_rate, x.dicatat)])))}
+      ${kartuIsi('Presence (persen match yang memuat hero, ban atau pick)', tabelAnalisis(['Hero', 'Ban', 'Pick', 'Presence'], r.presence.map((x) => [esc(x.hero), x.ban, x.pick, '<b>' + x.presence + '%</b>'])), 'col-12')}
+    </div>`;
+}
+
+function analisisPemainHtml(r) {
+  const k = r.ringkasan, p = r.pemain;
+  const tautan = `<a class="small" href="#/pemain/${esc(p._id)}">Profil &amp; skin</a>${p.id_tim ? ` · <a class="small" href="#/analisis/tim/${esc(p.id_tim)}">Analisis ${esc(p.nama_tim)}</a>` : ''}`;
+  if (!k.main) return `<h3 class="h5">${esc(p.nickname)}</h3><div class="mb-2">${tautan}</div>${belumAda('Belum ada pick milik pemain ini di match yang selesai. Isi pemain lewat halaman <b>Lengkapi pick</b>.')}`;
+  return `
+    <h3 class="h5 mb-0">${esc(p.nickname)} ${p.aktif ? '' : '<span class="badge text-bg-secondary">nonaktif</span>'}</h3>
+    <div class="text-secondary small mb-2">${[p.nama_tim, p.lane_utama && 'lane utama ' + p.lane_utama].filter(Boolean).map(esc).join(' · ')}</div><div class="mb-3">${tautan}</div>
+    <div class="row g-3 mb-3">
+      ${kartuAngka('Pick di match selesai', k.main)}${kartuAngka('Menang – kalah', menKal(k))}
+      ${kartuAngka('Win rate', k.win_rate == null ? '-' : k.win_rate + '%')}${kartuAngka('Pemenang belum dicatat', k.main - k.dicatat)}
+    </div>
+    <div class="row g-3">
+      ${kartuIsi('Hero pool', tabelAnalisis(['Hero', 'Pick', 'Win rate'], r.hero.map((x) => [esc(x.hero), x.n, fmtWr(x.win_rate, x.dicatat)])))}
+      ${kartuIsi('Lane yang dimainkan', tabelAnalisis(['Lane', 'Pick', 'Win rate'], r.lane.map((x) => [esc(x.lane), x.n, fmtWr(x.win_rate, x.dicatat)]), 'Lane belum diisi di pick.'))}
+      ${kartuIsi('Battle spell favorit', barDaftar(r.spell, GRAD.info, 'nama'))}
+      ${kartuIsi('Emblem favorit', barDaftar(r.emblem, GRAD.pick, 'nama'))}
+      ${kartuIsi('Pick terbaru', tabelAnalisis(['Tanggal', 'Hero', 'Lane', 'Sisi', 'Hasil'], r.terbaru.map((x) => [
+        `<a href="#/match/${esc(x.id_match)}">${fmtTgl(x.tanggal)}</a>`, esc(x.hero), esc(x.lane || '-'), `<span class="sisi-${warna(x.sisi)}">${esc(x.sisi)}</span>`,
+        x.hasil ? `<span class="badge text-bg-${x.hasil === 'Menang' ? 'success' : 'secondary'}">${x.hasil}</span>` : '<span class="text-secondary">belum dicatat</span>',
+      ])), 'col-12')}
+    </div>`;
 }
 
 // ===================== ADMIN (F1, F2) =====================

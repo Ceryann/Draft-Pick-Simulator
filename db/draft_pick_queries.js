@@ -15,6 +15,7 @@
  *   C1-C11  : aggregation pipeline
  *   D1-D3   : view
  *   E1-E2   : index dan explain()
+ *   F1-F3   : analisis per tim, turnamen, dan pemain (tahap 3)
  */
 
 // Nama database dari .env (DB_NAME) lewat scripts/mongosh.js; bawaan: draft_pick
@@ -365,6 +366,113 @@ try {
   print("TIDAK SEHARUSNYA SAMPAI SINI");
 } catch (e) {
   print("BAN dengan battle spell ditolak validator: kode " + e.code);
+}
+
+// =====================================================================
+// F. ANALISIS PER TIM, TURNAMEN, DAN PEMAIN (tahap 3)
+//    Pipeline yang sama dipakai aplikasi (server/analisisService.js). Hanya match berstatus Selesai;
+//    win rate = menang / match yang pemenangnya dicatat. Kosong bila belum ada match selesai.
+// =====================================================================
+const gabung = (from, localField, as) => [
+  { $lookup: { from, localField, foreignField: "_id", as } },
+  { $unwind: "$" + as },
+];
+const satu = (kondisi) => ({ $cond: [kondisi, 1, 0] });
+const hitung = { n: { $sum: 1 }, dicatat: { $sum: "$dicatat" }, menang: { $sum: "$menang" } };
+const PEMENANG_ADA = { $in: [{ $ifNull: ["$m.pemenang", ""] }, ["BLUE", "RED"]] };
+
+const TIM_UJI = D.tim_master.find({}, { _id: 1 }).sort({ _id: 1 }).limit(1).toArray()[0];
+JUDUL("F1. Analisis tim: $lookup, $unwind, $addFields, $cond, $facet (ringkasan, sisi, lawan, ban, pick)");
+if (!TIM_UJI) print("(dilewati: belum ada tim. Buat tim dan match lewat aplikasi lalu jalankan ulang.)");
+else {
+  const milik = (tipe) => ({ milik: true, "a.tipe_aksi": tipe });
+  const hero10 = (saring) => [
+    { $match: saring },
+    { $group: { _id: "$a.id_hero", n: { $sum: 1 } } },
+    ...gabung("hero", "_id", "h"),
+    { $project: { _id: 0, hero: "$h.nama_hero", n: 1 } },
+    { $sort: { n: -1, hero: 1 } }, { $limit: 10 },
+  ];
+  printjson(D.team.aggregate([
+    { $match: { id_tim_master: TIM_UJI._id } },
+    ...gabung("match", "id_match", "m"),
+    { $match: { "m.status": "Selesai" } },
+    { $lookup: { from: "draft_action", localField: "id_match", foreignField: "id_match", as: "a" } },
+    { $unwind: "$a" },
+    { $match: { "a.status": "Selesai" } }, // langkah Timeout tidak punya hero
+    {
+      $addFields: {
+        milik: { $eq: ["$a.id_team", "$_id"] }, // false = langkah milik lawan
+        dicatat: satu(PEMENANG_ADA), menang: satu({ $eq: ["$m.pemenang", "$warna_aksi"] }),
+      },
+    },
+    {
+      $facet: {
+        ban_sendiri: hero10(milik("BAN")),
+        ban_lawan: hero10({ milik: false, "a.tipe_aksi": "BAN" }),
+        pick_sendiri: [
+          { $match: milik("PICK") },
+          { $group: Object.assign({ _id: "$a.id_hero" }, hitung) },
+          ...gabung("hero", "_id", "h"),
+          { $project: { _id: 0, hero: "$h.nama_hero", n: 1, dicatat: 1, menang: 1 } },
+          { $sort: { n: -1, hero: 1 } }, { $limit: 10 },
+        ],
+        per_lane: [
+          { $match: Object.assign({ "a.lane": { $exists: true } }, milik("PICK")) },
+          { $group: Object.assign({ _id: "$a.lane" }, hitung) }, { $sort: { n: -1 } },
+        ],
+      },
+    },
+  ]).toArray());
+}
+
+const TURNAMEN_UJI = D.turnamen.find({}, { _id: 1 }).sort({ _id: 1 }).limit(1).toArray()[0];
+JUDUL("F2. Klasemen turnamen: $lookup ke team, $group per tim permanen, $lookup nama tim");
+if (!TURNAMEN_UJI) print("(dilewati: belum ada turnamen.)");
+else printjson(D.match.aggregate([
+  { $match: { id_turnamen: TURNAMEN_UJI._id, status: "Selesai" } },
+  { $lookup: { from: "team", localField: "_id", foreignField: "id_match", as: "t" } },
+  { $unwind: "$t" },
+  {
+    $addFields: {
+      dicatat: satu({ $in: [{ $ifNull: ["$pemenang", ""] }, ["BLUE", "RED"]] }),
+      menang: satu({ $eq: ["$pemenang", "$t.warna_aksi"] }),
+    },
+  },
+  { $group: Object.assign({ _id: "$t.id_tim_master" }, hitung) },
+  ...gabung("tim_master", "_id", "tm"),
+  { $project: { _id: 0, tim: "$tm.nama_tim", main: "$n", dicatat: 1, menang: 1, kalah: { $subtract: ["$dicatat", "$menang"] } } },
+  { $sort: { menang: -1, main: -1, tim: 1 } },
+]).toArray());
+
+const PEMAIN_UJI = D.draft_action.find({ id_player: { $exists: true } }, { id_player: 1 }).limit(1).toArray()[0];
+JUDUL("F3. Analisis pemain: hero pool dan pick per lane dalam satu $facet");
+if (!PEMAIN_UJI) print("(dilewati: belum ada pick yang pemainnya diisi. Lengkapi pick lewat aplikasi.)");
+else {
+  const f3 = D.draft_action.aggregate([
+    { $match: { id_player: PEMAIN_UJI.id_player, tipe_aksi: "PICK", status: "Selesai" } },
+    ...gabung("match", "id_match", "m"),
+    { $match: { "m.status": "Selesai" } },
+    ...gabung("team", "id_team", "t"),
+    { $addFields: { dicatat: satu(PEMENANG_ADA), menang: satu({ $eq: ["$m.pemenang", "$t.warna_aksi"] }) } },
+    {
+      $facet: {
+        hero: [
+          { $group: Object.assign({ _id: "$id_hero" }, hitung) },
+          ...gabung("hero", "_id", "h"),
+          { $project: { _id: 0, hero: "$h.nama_hero", n: 1, dicatat: 1, menang: 1 } },
+          { $sort: { n: -1, hero: 1 } }, { $limit: 5 },
+        ],
+        lane: [
+          { $match: { lane: { $exists: true } } },
+          { $group: Object.assign({ _id: "$lane" }, hitung) }, { $sort: { n: -1 } },
+        ],
+      },
+    },
+  ]).toArray();
+  printjson(f3);
+  const e3 = D.draft_action.find({ id_player: PEMAIN_UJI.id_player, tipe_aksi: "PICK" }).explain("executionStats");
+  print("explain F3: " + tahapan(e3) + " | dokumen diperiksa: " + e3.executionStats.totalDocsExamined + " (memakai idx_action_player)");
 }
 
 JUDUL("Pemeriksaan referensi");

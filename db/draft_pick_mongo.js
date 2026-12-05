@@ -347,6 +347,8 @@ D.draft_action.createIndex(
 D.draft_action.createIndex({ tipe_aksi: 1, id_hero: 1 }, { name: "idx_action_tipe_hero" });
 D.draft_action.createIndex({ id_spell: 1 }, { name: "idx_action_spell", partialFilterExpression: { id_spell: { $type: "string" } } });
 D.draft_action.createIndex({ id_emblem: 1 }, { name: "idx_action_emblem", partialFilterExpression: { id_emblem: { $type: "string" } } });
+// Analisis pemain (F3) mencari semua pick satu pemain; tanpa index ini seluruh draft_action dipindai.
+D.draft_action.createIndex({ id_player: 1 }, { name: "idx_action_player", partialFilterExpression: { id_player: { $type: "string" } } });
 
 // =====================================================================
 // 4. SEED

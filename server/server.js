@@ -6,6 +6,7 @@ const { loadEnv, samarkanUri } = require('./loadEnv');
 const envInfo = loadEnv(); // harus dipanggil sebelum membaca process.env
 const svc = require('./draftService');
 const timSvc = require('./timService');
+const analisisSvc = require('./analisisService');
 
 const { AppError } = svc;
 const URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
@@ -48,6 +49,7 @@ async function main() {
   const db = client.db(DB_NAME);
   svc.init(db);
   timSvc.init(db);
+  analisisSvc.init(db);
   const c = (n) => db.collection(n);
 
   const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((x) => x.name);
@@ -352,6 +354,11 @@ async function main() {
       { $sort: { _id: 1 } },
     ]).toArray());
   }));
+
+  // ---------------- Analisis per tim, turnamen, dan pemain (tahap 3) ----------------
+  app.get('/api/analisis/tim/:id', h(async (req, res) => res.json(await analisisSvc.analisisTim(req.params.id))));
+  app.get('/api/analisis/turnamen/:id', h(async (req, res) => res.json(await analisisSvc.analisisTurnamen(req.params.id))));
+  app.get('/api/analisis/pemain/:id', h(async (req, res) => res.json(await analisisSvc.analisisPemain(req.params.id))));
 
   // ---------------- Galat ----------------
   app.use('/api', (req, res) => res.status(404).json({ galat: 'Endpoint tidak ditemukan.' }));
