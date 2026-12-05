@@ -167,7 +167,7 @@ draft (Live: timer dan Timeout otomatis, hanya hero; Replay: tanpa timer, detail
 Lengkapi pick, batalkan langkah terakhir, pencarian dan filter hero, ringkasan dan tutup match, riwayat dengan filter
 tanggal, format, mode, dan status, detail match, profil pemain, statistik (ban, pick, battle spell,
 emblem, win rate, per lane, per bulan, durasi), dan halaman Admin untuk hero, role, server, battle spell,
-emblem, dan format.
+emblem, skin, dan format.
 
 **Tim & Roster**: buat tim, lalu tempel daftar pemain, satu per baris, mis. `Kairi, Jungle`. Lane boleh dikosongkan
 dan hanya petunjuk (lane yang dimainkan tetap dipilih saat pick). Baris yang salah atau kembar dilewati dan
@@ -205,6 +205,17 @@ Aturan hitung:
 Semua angka dihitung di MongoDB, bukan di Node: `$lookup` + `$unwind`, `$addFields` dengan `$cond`, `$facet`
 (satu join, banyak hasil), `$group`, dan `$project`. Versi mongosh-nya ada di `db/draft_pick_queries.js` bagian **F1-F3**,
 lengkap dengan `explain()` yang membuktikan analisis pemain memakai `idx_action_player`.
+
+## Poles antarmuka (tahap 4)
+- **Skin**: tab *Skin hero* di Admin (tambah, ubah tier dan harga, hapus; skin yang masih dimiliki pemain tidak bisa dihapus).
+  Di profil pemain, skin diberikan dan dilepas lewat `POST /api/players/:id/skins` dan
+  `DELETE /api/players/:id/skins/:idSkin` (koleksi `punya_skin`). Hanya skin milik pemain yang bisa dipakai saat pick.
+- **Layar draft**: kartu hero bisa dipilih dengan keyboard (Tab, Enter atau Spasi), Enter di kotak cari memilih bila
+  hasilnya tinggal satu, giliran diumumkan ke pembaca layar (`aria-live`), dan banner giliran menempel di atas pada ponsel.
+- **Statistik**: win rate punya pemilih minimal match (1, 3, 5, 10). Bawaannya **3**, sebelumnya 10, supaya data
+  awal tidak tampak kosong. Daftar pemain bisa dicari dengan nickname atau nama tim.
+- Perilaku diperiksa di browser (desktop 1280px dan ponsel 390px) dengan API tiruan di atas `fakeDb`. Tampilan visual
+  dengan Bootstrap asli belum diperiksa karena CDN tidak terjangkau dari lingkungan pengembangan.
 
 ## Catatan
 

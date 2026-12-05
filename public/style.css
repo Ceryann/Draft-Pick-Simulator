@@ -410,6 +410,13 @@ hr { border-color: var(--line-strong); opacity: 1; }
 .hero-card .nama { font-size: .78rem; line-height: 1.15; font-weight: 600; color: var(--text); }
 .hero-card .role { font-size: .66rem; color: var(--muted); margin-top: .1rem; }
 
+/* Ponsel dan tablet: banner giliran menempel di bawah navbar supaya giliran dan sisa waktu tetap terlihat
+   saat menggulir daftar hero. Warna dasar dibuat pekat agar isi halaman tidak tembus di belakangnya;
+   top sedikit di bawah tinggi navbar, jadi selisih piksel tertutup navbar (z-index lebih tinggi). */
+@media (max-width: 991.98px) {
+  .banner-giliran { position: sticky; top: 54px; z-index: 5; background-color: #0e081c; }
+}
+.hero-card:focus-visible { outline-offset: 3px; }
 @media (max-width: 575.98px) {
   .hero-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); max-height: 46vh; }
   .timer { font-size: 2.4rem; }

@@ -290,3 +290,38 @@ test('match ditutup tanpa pemenang: tidak ada statistik, melengkapi pick tidak m
   await draft.ubahAksi(id, 4, { id_player: 'P0004' });
   assert.equal((s.db.data.player_hero_stat || []).length, 0);
 });
+
+// ---------------- Skin milik pemain (punya_skin) ----------------
+test('tambahSkinPemain dan cabutSkinPemain: pick dengan skin hanya lolos selama skin dimiliki (F13)', async () => {
+  const s = await siapkan();
+  const id = (await draft.buatMatch(dasar(s))).match._id;
+  await langkah(id, 1, 'H001'); await langkah(id, 2, 'H002');
+  await galat(langkah(id, 3, 'H003', { id_player: 'P0002', id_skin: 'SK01' }), 422, /belum memiliki/); // Rexy belum punya skin
+
+  const r = await tim.tambahSkinPemain('P0002', 'SK01');
+  assert.deepEqual([r.id_player, r.id_skin, r.nama_skin], ['P0002', 'SK01', 'Epic']);
+  assert.equal(s.db.data.punya_skin.filter((x) => x.id_player === 'P0002').length, 1);
+  const st = await langkah(id, 3, 'H003', { id_player: 'P0002', id_skin: 'SK01' });
+  assert.equal(st.aksi[2].id_skin, 'SK01');
+
+  await tim.cabutSkinPemain('P0002', 'SK01');
+  assert.equal(s.db.data.punya_skin.filter((x) => x.id_player === 'P0002').length, 0);
+  assert.equal(s.db.data.draft_action.find((a) => a.turn_number === 3).id_skin, 'SK01'); // draft lama tidak berubah
+});
+
+test('tambahSkinPemain: skin ganda 409, pemain atau skin tak dikenal 404, tanpa skin 400', async () => {
+  const s = await siapkan();
+  await galat(tim.tambahSkinPemain('P0001', 'SK01'), 409, /sudah memiliki skin Epic/); // Kairi sudah punya
+  await galat(tim.tambahSkinPemain('P9999', 'SK01'), 404, /Pemain/);
+  await galat(tim.tambahSkinPemain('P0002', 'SK99'), 404, /Skin/);
+  await galat(tim.tambahSkinPemain('P0002', ''), 400, /Pilih skin/);
+  await galat(tim.tambahSkinPemain('P0002', undefined), 400, /Pilih skin/);
+  assert.equal(s.db.data.punya_skin.length, 1);
+});
+
+test('cabutSkinPemain: skin yang tidak dimiliki 404; pemain tanpa skin lain bisa dihapus lagi', async () => {
+  const s = await siapkan();
+  await galat(tim.cabutSkinPemain('P0002', 'SK01'), 404, /tidak memiliki/);
+  await tim.cabutSkinPemain('P0001', 'SK01');
+  assert.deepEqual(await tim.hapusPemain('P0001'), { dihapus: true }); // tidak lagi "dipakai" setelah skin dicabut
+});

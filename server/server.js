@@ -242,6 +242,10 @@ async function main() {
     ]).toArray());
   }));
 
+  // Beri dan cabut skin milik pemain (punya_skin)
+  app.post('/api/players/:id/skins', h(async (req, res) => res.status(201).json(await timSvc.tambahSkinPemain(req.params.id, req.body.id_skin))));
+  app.delete('/api/players/:id/skins/:idSkin', h(async (req, res) => res.json(await timSvc.cabutSkinPemain(req.params.id, req.params.idSkin))));
+
   // ---------------- Match dan draft ----------------
   app.post('/api/matches', h(async (req, res) => res.status(201).json(await svc.buatMatch(req.body))));
 
