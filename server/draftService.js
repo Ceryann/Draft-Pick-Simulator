@@ -177,6 +177,9 @@ async function getState(idMatch) {
       .map((p) => ({ _id: p._id, nickname: p.nickname, lane_utama: p.lane_utama }))
       .sort((a, b) => a.nickname.localeCompare(b.nickname, 'id', { sensitivity: 'base' }));
   }
+  // Awal giliran berjalan: saat langkah sebelumnya dicatat (atau saat match dimulai). Dipakai timer agar tidak reset saat halaman dimuat ulang.
+  const terakhir = await c('draft_action').find({ id_match: idMatch }).sort({ turn_number: -1 }).limit(1).toArray();
+  const mulaiGiliran = terakhir.length ? terakhir[0].waktu_aksi : match.tanggal_match;
   return {
     match, format, teams, roster,
     turnamen: turnamen ? { _id: turnamen._id, nama_turnamen: turnamen.nama_turnamen } : null,
@@ -185,6 +188,7 @@ async function getState(idMatch) {
     langkah_berikut: format.urutan[aksi.length] || null,
     selesai_draft: aksi.length >= format.urutan.length,
     pick_belum_lengkap: aksi.filter((a) => a.tipe_aksi === 'PICK' && a.id_hero && (!a.id_player || !a.lane)).length,
+    mulai_giliran: mulaiGiliran,
   };
 }
 
@@ -386,6 +390,6 @@ async function tutupMatch(idMatch, pemenang) {
 }
 
 module.exports = {
-  init, AppError, LANES, idBerikut, parseTanggal,
+  init, AppError, LANES, idBerikut, parseTanggal, ubahStat,
   buatMatch, mulaiMatch, batalkanJadwal, getState, lakukanAksi, ubahAksi, batalkanAksiTerakhir, tutupMatch,
 };

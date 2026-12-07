@@ -323,6 +323,7 @@ async function main() {
     if (['Terjadwal', 'Berlangsung', 'Selesai'].includes(req.query.status)) filter.status = req.query.status;
     if (['Live', 'Replay'].includes(req.query.mode)) filter.mode = req.query.mode;
     if (req.query.id_turnamen) filter.id_turnamen = req.query.id_turnamen;
+    if (req.query.id_tim) filter._id = { $in: await c('team').distinct('id_match', { id_tim_master: req.query.id_tim }) };
     const limit = angka(req.query.limit, 10, 1, 50), halaman = angka(req.query.halaman, 1, 1, 100000);
     const [r] = await c('match').aggregate([
       { $match: filter }, { $sort: { tanggal_match: -1 } },
@@ -440,6 +441,8 @@ async function main() {
   app.get('/api/analisis/tim/:id', cekTim, h(async (req, res) => res.json(await analisisSvc.analisisTim(req.params.id))));
   app.get('/api/analisis/turnamen/:id', cekTurnamen, h(async (req, res) => res.json(await analisisSvc.analisisTurnamen(req.params.id))));
   app.get('/api/analisis/pemain/:id', cekPemain, h(async (req, res) => res.json(await analisisSvc.analisisPemain(req.params.id))));
+
+  require('./rutaUx').pasang(app, { db, h, cekMatch });
 
   // ---------------- Galat ----------------
   app.use('/api', (req, res) => res.status(404).json({ galat: 'Endpoint tidak ditemukan.' }));

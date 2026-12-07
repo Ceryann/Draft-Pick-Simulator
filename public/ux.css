@@ -1,0 +1,59 @@
+/* =====================================================================
+   ux.css - pelengkap style.css untuk perbaikan UX (dimuat setelah style.css)
+   ===================================================================== */
+
+/* Tombol Ubah di slot papan draft */
+.tombol-ubah { font-size: .7rem; line-height: 1.4; padding: .05rem .5rem; }
+
+/* Modal mengikuti tema panel */
+.modal-content {
+  background: var(--ink-1); border: 1px solid var(--line-strong); border-radius: 18px;
+  box-shadow: 8px 18px 50px -14px rgba(12, 9, 45, .9);
+}
+.modal-header, .modal-footer { border-color: var(--line); }
+
+/* Halaman Lengkapi pick: bar simpan menempel di bawah layar */
+.bar-simpan { position: sticky; bottom: .5rem; z-index: 1000; border-color: var(--line-strong); }
+
+/* Layar draft di tablet dan ponsel: banner giliran menempel di bawah navbar, tombol Konfirmasi menempel di bawah layar */
+@media (max-width: 991.98px) {
+  .banner-giliran { position: sticky; top: 56px; z-index: 1019; padding: .5rem .75rem !important; margin-bottom: .75rem !important; }
+  .banner-giliran .h4 { font-size: 1.15rem; }
+  .banner-giliran .timer { font-size: 2rem; }
+  .bar-konfirmasi {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 1030;
+    display: flex; align-items: center; gap: .75rem;
+    padding: .6rem .9rem calc(.6rem + env(safe-area-inset-bottom, 0px));
+    background: rgba(21, 18, 63, .94);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line-strong);
+  }
+  .bar-konfirmasi .bar-hero { flex: 1; min-width: 0; }
+  body.draft-aktif main { padding-bottom: 6rem !important; }
+  body.draft-aktif #toasts { bottom: 4.5rem !important; }
+}
+
+/* Cetak: latar putih, tanpa navigasi dan tombol */
+@media print {
+  @page { margin: 12mm; }
+  :root, [data-bs-theme="dark"] {
+    --bs-body-bg: #fff; --bs-body-color: #111; --bs-secondary-color: #444; --bs-border-color: #999;
+    --text: #111; --muted: #444; --line: #bbb; --line-strong: #888;
+  }
+  html, body { background: #fff !important; color: #111 !important; }
+  .aurora, .navbar, #toasts, #pengumuman, .no-print, .btn, .nav-tabs, .bar-konfirmasi, .bar-simpan { display: none !important; }
+  .card, .papan, .table-responsive, .slot {
+    background: #fff !important; color: #111 !important; box-shadow: none !important;
+    -webkit-backdrop-filter: none; backdrop-filter: none; border-color: #999 !important;
+  }
+  .table { --bs-table-color: #111; --bs-table-border-color: #bbb; }
+  .table thead th { color: #111; }
+  .text-secondary, .form-text, .small.text-secondary { color: #444 !important; }
+  .sisi-blue { color: #075985 !important; }
+  .sisi-red { color: #9f1239 !important; }
+  .stat-angka { background: none !important; -webkit-text-fill-color: #111; color: #111; }
+  .badge { color: #111 !important; background: #eee !important; border-color: #999 !important; }
+  .bg-body-secondary { background: #ddd !important; }
+  a { color: #111; text-decoration: none; }
+  .papan, .card, tr { break-inside: avoid; }
+}
