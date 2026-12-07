@@ -65,6 +65,8 @@ const rute = [
   [/^#\/tim$/, daftarTim], [/^#\/tim\/([\w-]+)$/, rosterTim], [/^#\/turnamen$/, halamanTurnamen],
   [/^#\/analisis(?:\/(tim|turnamen|pemain)(?:\/([\w-]+))?)?$/, halamanAnalisis],
 ];
+const RUTE_ADMIN = new Set(['admin', 'pengguna']);
+const RUTE_ANALIS = new Set(['setup', 'draft', 'ringkasan', 'lengkapi', 'riwayat', 'match', 'pemain', 'tim', 'turnamen', 'analisis']);
 async function navigasi() {
   if (bersihkan) { bersihkan(); bersihkan = null; }
   const hash = location.hash || '#/';
@@ -73,6 +75,15 @@ async function navigasi() {
   for (const [re, fn] of rute) {
     const m = hash.match(re);
     if (m) {
+      if (admin_() && RUTE_ANALIS.has(nav)) {
+        app.innerHTML = `<div class="alert alert-warning"><b>Akses dibatasi.</b> Akun <b>admin</b> hanya mengelola data master dan pengguna, serta tidak dapat menjalankan simulasi atau rekap pertandingan. Gunakan akun <b>analis</b> untuk fitur ini.</div>
+          <a class="btn btn-info" href="#/admin">Buka Data Master</a> <a class="btn btn-outline-secondary ms-2" href="#/">Beranda</a>`;
+        return;
+      }
+      if (!admin_() && RUTE_ADMIN.has(nav)) {
+        app.innerHTML = '<div class="alert alert-danger">Halaman ini khusus admin.</div><a class="btn btn-outline-secondary" href="#/">Kembali</a>';
+        return;
+      }
       app.innerHTML = '<div class="text-center text-secondary py-5"><div class="spinner-border"></div></div>';
       try { await fn(...m.slice(1)); } catch (e) { if (e.status === 401) return; app.innerHTML = '<div class="alert alert-danger">' + esc(e.message) + '</div><a class="btn btn-outline-secondary" href="#/">Kembali</a>'; }
       return;
@@ -84,11 +95,12 @@ window.addEventListener('hashchange', () => { if (pengguna) navigasi(); });
 window.addEventListener('load', mulaiAplikasi);
 
 // ===================== AUTENTIKASI (tahap 5) =====================
-// Navbar: sembunyikan menu saat belum masuk; menu khusus admin hanya tampil untuk admin.
+// Navbar: sembunyikan menu saat belum masuk; admin hanya melihat menu master & pengguna, analis melihat simulasi & rekap.
 function perbaruiNav() {
   $('#menu').classList.toggle('d-none', !pengguna);
   document.body.classList.toggle('belum-masuk', !pengguna);
   $$('[data-admin]').forEach((el) => { el.hidden = !admin_(); });
+  $$('[data-analis]').forEach((el) => { el.hidden = !pengguna || admin_(); });
   if (pengguna) { $('#akun-nama').textContent = pengguna.nama; $('#akun-peran').textContent = pengguna.peran; }
 }
 async function mulaiAplikasi() {
@@ -108,55 +120,65 @@ async function mulaiAplikasi() {
 }
 async function keluar() {
   try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch (e) { /* tetap keluar di sisi layar */ }
-  pengguna = null; perbaruiNav();
-  location.hash = '#/';
-  layarMasuk(false);
+  pengguna = null;
+  location.replace('index.html');
 }
 
-// Layar masuk, atau setup akun admin pertama bila database belum punya pengguna.
-function layarMasuk(setup, pesan) {
+// Layar masuk / daftar akun analis, atau setup akun admin pertama bila database belum punya pengguna.
+function layarMasuk(setup, pesan, mode = 'login') {
   if (bersihkan) { bersihkan(); bersihkan = null; }
-  document.title = (setup ? 'Setup' : 'Masuk') + ' · Draft Pick Simulator';
+  const daftar = !setup && mode === 'register';
+  const tampilFormPanjang = setup || daftar;
+  document.title = (setup ? 'Setup' : daftar ? 'Daftar akun' : 'Masuk') + ' · Draft Pick Simulator';
   app.innerHTML = `
     <div class="kartu-masuk">
-      <h1 class="mb-1">${setup ? 'Buat akun admin' : 'Masuk'}</h1>
+      ${setup ? '' : `<ul class="nav nav-tabs nav-fill mb-3" role="tablist">
+        <li class="nav-item"><button type="button" class="nav-link${daftar ? '' : ' active'}" data-mode="login">Masuk</button></li>
+        <li class="nav-item"><button type="button" class="nav-link${daftar ? ' active' : ''}" data-mode="register">Daftar akun</button></li>
+      </ul>`}
+      <h1 class="mb-1">${setup ? 'Buat akun admin' : daftar ? 'Daftar akun analis' : 'Masuk'}</h1>
       <p class="text-secondary small mb-3">${setup
-        ? 'Belum ada akun. Akun pertama ini menjadi <b>admin</b>: mengelola data master dan akun analis. Data yang sudah ada sebelum tahap ini (tim, turnamen, match) otomatis menjadi miliknya.'
-        : 'Masuk untuk membuka tim, match, dan analisis Anda.'}</p>
+        ? 'Belum ada akun. Akun pertama ini menjadi <b>admin</b>: mengelola data master (hero, spell, skin, format) dan akun analis. Simulasi serta rekap pertandingan dijalankan dengan akun <b>analis</b>.'
+        : daftar
+          ? 'Buat akun <b>analis</b> untuk mencatat tim, turnamen, simulasi draft, dan analisis pertandingan.'
+          : 'Masuk untuk membuka aplikasi sesuai peran akun Anda.'}</p>
       ${pesan ? '<div class="alert alert-warning py-2 small" role="alert">' + esc(pesan) + '</div>' : ''}
       <div id="galat-masuk" class="alert alert-danger py-2 small d-none" role="alert"></div>
       <form id="form-masuk" novalidate>
         <div class="mb-3"><label class="form-label small mb-1" for="f-user">Username</label>
           <input class="form-control" id="f-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="30" autofocus>
-          ${setup ? '<div class="form-text">3-30 karakter: huruf kecil, angka, titik, garis bawah, atau strip.</div>' : ''}</div>
-        ${setup ? '<div class="mb-3"><label class="form-label small mb-1" for="f-nama">Nama tampilan <span class="text-secondary">(opsional)</span></label><input class="form-control" id="f-nama" name="nama" autocomplete="name" maxlength="60"></div>' : ''}
+          ${tampilFormPanjang ? '<div class="form-text">3-30 karakter: huruf kecil, angka, titik, garis bawah, atau strip.</div>' : ''}</div>
+        ${tampilFormPanjang ? '<div class="mb-3"><label class="form-label small mb-1" for="f-nama">Nama tampilan <span class="text-secondary">(opsional)</span></label><input class="form-control" id="f-nama" name="nama" autocomplete="name" maxlength="60"></div>' : ''}
         <div class="mb-3"><label class="form-label small mb-1" for="f-sandi">Sandi</label>
-          <input class="form-control" id="f-sandi" name="sandi" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required maxlength="128">
-          ${setup ? '<div class="form-text">Minimal 8 karakter.</div>' : ''}</div>
-        ${setup ? '<div class="mb-3"><label class="form-label small mb-1" for="f-ulang">Ulangi sandi</label><input class="form-control" id="f-ulang" name="ulang" type="password" autocomplete="new-password" required maxlength="128"></div>' : ''}
-        <button class="btn btn-info w-100" type="submit">${setup ? 'Buat akun dan masuk' : 'Masuk'}</button>
+          <input class="form-control" id="f-sandi" name="sandi" type="password" autocomplete="${tampilFormPanjang ? 'new-password' : 'current-password'}" required maxlength="128">
+          ${tampilFormPanjang ? '<div class="form-text">Minimal 8 karakter.</div>' : ''}</div>
+        ${tampilFormPanjang ? '<div class="mb-3"><label class="form-label small mb-1" for="f-ulang">Ulangi sandi</label><input class="form-control" id="f-ulang" name="ulang" type="password" autocomplete="new-password" required maxlength="128"></div>' : ''}
+        <button class="btn btn-info w-100" type="submit">${setup ? 'Buat akun dan masuk' : daftar ? 'Daftar dan masuk' : 'Masuk'}</button>
       </form>
     </div>`;
+  $$('[data-mode]', app).forEach((b) => b.addEventListener('click', () => layarMasuk(false, null, b.dataset.mode)));
   const f = $('#form-masuk'), galat = $('#galat-masuk');
   const tampilGalat = (t) => { galat.textContent = t; galat.classList.remove('d-none'); };
   f.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     galat.classList.add('d-none');
-    if (setup && f.sandi.value !== f.ulang.value) return tampilGalat('Kedua sandi tidak sama.');
+    if (tampilFormPanjang && f.sandi.value !== f.ulang.value) return tampilGalat('Kedua sandi tidak sama.');
     const tombol = $('button[type=submit]', f); tombol.disabled = true;
     try {
       const body = { username: f.username.value, sandi: f.sandi.value };
-      if (setup) body.nama = f.nama.value;
-      const r = await api(setup ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', body });
+      if (tampilFormPanjang) body.nama = f.nama.value;
+      const endpoint = setup ? '/api/auth/setup' : daftar ? '/api/auth/register' : '/api/auth/login';
+      const r = await api(endpoint, { method: 'POST', body });
       pengguna = r.pengguna; perbaruiNav();
       document.title = 'Draft Pick Simulator';
       if (setup && r.diserahkan) toast(r.diserahkan + ' data lama diserahkan ke akun ini.', 'success');
+      if (daftar) toast('Akun analis berhasil dibuat.', 'success');
       navigasi();
     } catch (e) {
       tombol.disabled = false;
       if (setup && e.status === 409) return layarMasuk(false, e.message); // setup sudah dilakukan orang lain
       tampilGalat(e.message);
-      f.sandi.value = ''; f.sandi.focus();
+      f.sandi.value = ''; if (f.ulang) f.ulang.value = ''; f.sandi.focus();
     }
   });
 }
@@ -166,7 +188,7 @@ async function halamanAkun() {
   app.innerHTML = `
     <h2 class="h4">Akun saya</h2>
     <p class="text-secondary">Masuk sebagai <b>${esc(pengguna.nama)}</b> (${esc(pengguna.username)}), peran <b>${esc(pengguna.peran)}</b>.
-      ${admin_() ? 'Sebagai admin Anda melihat data semua analis.' : 'Anda hanya melihat tim, turnamen, match, dan statistik milik Anda sendiri.'}</p>
+      ${admin_() ? 'Sebagai admin Anda mengelola data master dan akun pengguna, serta tidak menjalankan simulasi atau rekap pertandingan.' : 'Anda hanya melihat tim, turnamen, match, dan statistik milik Anda sendiri.'}</p>
     <div class="card" style="max-width:460px"><div class="card-body">
       <h5 class="card-title">Ganti sandi</h5>
       <form id="form-sandi" class="vstack gap-2">
@@ -241,7 +263,47 @@ async function halamanPengguna() {
 }
 
 // ===================== 1. BERANDA =====================
+async function berandaAdmin() {
+  const [heroes, roles, servers, skins, spells, emblems, formats, penggunaDaftar] = await Promise.all([
+    api('/api/heroes?semua=1'), api('/api/roles'), api('/api/servers'),
+    api('/api/master/hero_skin'), api('/api/spells'), api('/api/emblems'),
+    api('/api/formats?semua=1'), api('/api/pengguna'),
+  ]);
+  const stat = [
+    ['Hero', heroes.length], ['Skin hero', skins.length],
+    ['Spell & Emblem', spells.length + emblems.length], ['Pengguna', penggunaDaftar.length],
+  ];
+  const rincian = [
+    ['Hero aktif', heroes.filter((h) => h.aktif !== false).length + ' dari ' + heroes.length],
+    ['Role', roles.length], ['Server', servers.length],
+    ['Battle spell', spells.length], ['Emblem', emblems.length],
+    ['Format draft aktif', formats.filter((f) => f.aktif !== false).length + ' dari ' + formats.length],
+    ['Akun analis aktif', penggunaDaftar.filter((u) => u.peran === 'analis' && u.aktif !== false).length],
+  ];
+  app.innerHTML = `
+    <div class="row g-4 align-items-center beranda-hero">
+      <div class="col-lg-7">
+        <h1 class="judul-utama">Kelola data master dan akun analis.</h1>
+        <p class="beranda-lead">Sebagai <b>admin</b>, Anda mengelola data referensi (hero, role, server, skin, battle spell, emblem, dan format draft) serta akun pengguna. Simulasi draft dan rekap pertandingan hanya dapat dijalankan oleh akun <b>analis</b>.</p>
+        <div class="beranda-aksi">
+          <a class="btn btn-info" href="#/admin">Kelola Data Master</a>
+          <a class="btn btn-outline-secondary" href="#/pengguna">Kelola Pengguna</a>
+        </div>
+      </div>
+      <div class="col-lg-5">
+        <dl class="stat-panel" aria-label="Ringkasan data master">
+          ${stat.map(([label, nilai]) => `<div><dt>${esc(label)}</dt><dd>${esc(nilai)}</dd></div>`).join('')}
+        </dl>
+      </div>
+    </div>
+    <div class="card"><div class="card-body">
+      <h6>Ringkasan Data Master</h6>
+      <div class="d-flex flex-wrap gap-2">${rincian.map(([k, v]) => `<span class="badge text-bg-secondary">${esc(k)}: ${esc(v)}</span>`).join('')}</div>
+    </div></div>`;
+}
+
 async function beranda() {
+  if (admin_()) return berandaAdmin();
   const [r, ring, jalan, jadwal] = await Promise.all([
     api('/api/matches?limit=5'), api('/api/stats/ringkasan'),
     api('/api/matches?status=Berlangsung&limit=5'), api('/api/matches?status=Terjadwal&limit=5'),
@@ -1209,7 +1271,7 @@ async function admin() {
     skin() {
       const optTier = (sel) => TIER.map((t) => `<option${sel === t ? ' selected' : ''}>${t}</option>`).join('');
       const aktif = heroes.filter((h) => h.aktif).sort((a, b) => a.nama_hero.localeCompare(b.nama_hero, 'id'));
-      return `<div class="alert alert-info small">Skin yang kamu tambahkan di sini bisa diberikan ke pemain lewat halaman <a href="#/pemain">Pemain</a>. Skin yang sudah dimiliki pemain tidak bisa dihapus; lepas dulu dari pemainnya.</div>
+      return `<div class="alert alert-info small">Skin yang Anda tambahkan di sini tersedia bagi analis untuk diberikan ke pemain melalui profil pemain. Skin yang sudah dimiliki pemain tidak bisa dihapus sebelum dilepas oleh analis.</div>
         <form id="form-skin" class="row g-2 mb-3 align-items-end">
           <div class="col-md-3"><label class="form-label small mb-0">Hero</label><select class="form-select form-select-sm" name="id_hero" required><option value="">- pilih -</option>${aktif.map((h) => `<option value="${esc(h._id)}">${esc(h.nama_hero)}</option>`).join('')}</select></div>
           <div class="col-md-3"><label class="form-label small mb-0">Nama skin</label><input class="form-control form-control-sm" name="nama_skin" required maxlength="60"></div>

@@ -160,6 +160,19 @@ test('gantiSandi: sandi lama wajib benar, sesi perangkat lain dicabut, sandi lam
   assert.ok((await auth.login({ username: 'rina', sandi: 'baru-baru-12' }, 'ip')).token);
 });
 
+test('daftarAkun: ditolak sebelum setup admin, selalu membuat peran analis walau peran lain dikirim, username kembar ditolak', async () => {
+  const dbKosong = baru();
+  await galat(auth.daftarAkun({ username: 'analis1', sandi: 'sandi-analis-1' }), 409, /Belum ada admin/);
+
+  await adminDanAnalis();
+  const d = await auth.daftarAkun({ username: 'baru1', nama: 'Analis Baru', sandi: 'sandi-baru-1', peran: 'admin' });
+  assert.equal(d.peran, 'analis'); // tidak bisa mendaftar sebagai admin
+  assert.equal(d.nama, 'Analis Baru');
+  assert.equal(d.sandi_hash, undefined);
+  await galat(auth.daftarAkun({ username: 'BARU1', sandi: 'sandi-baru-1' }), 409, /sudah dipakai/);
+  assert.ok(dbKosong);
+});
+
 test('buatPengguna: username kembar ditolak, peran harus admin atau analis, bawaan analis', async () => {
   const { analis } = await adminDanAnalis();
   assert.equal(analis.peran, 'analis');
@@ -214,7 +227,7 @@ test('bacaCookie dan atribut cookie: HttpOnly, SameSite=Lax, Secure opsional', (
   assert.match(auth.cookieHapus(false), /Max-Age=0$/);
 });
 
-test('wajibMasuk: 401 tanpa sesi, memasang req.pelaku dengan sesi valid; wajibAdmin: 403 untuk analis', async () => {
+test('wajibMasuk: 401 tanpa sesi, memasang req.pelaku dengan sesi valid; wajibAdmin dan wajibAnalis memisahkan peran', async () => {
   await adminDanAnalis();
   const mw = auth.wajibMasuk();
   const tanpa = await jalankan(mw, { headers: {} });
@@ -230,6 +243,10 @@ test('wajibMasuk: 401 tanpa sesi, memasang req.pelaku dengan sesi valid; wajibAd
   assert.equal((await jalankan(auth.wajibAdmin, req)).res.kode, 403);
   assert.equal((await jalankan(auth.wajibAdmin, { pelaku: { peran: 'admin' } })).lanjut, true);
   assert.equal((await jalankan(auth.wajibAdmin, {})).res.kode, 403);
+
+  assert.equal((await jalankan(auth.wajibAnalis, req)).lanjut, true);
+  assert.equal((await jalankan(auth.wajibAnalis, { pelaku: { peran: 'admin' } })).res.kode, 403);
+  assert.equal((await jalankan(auth.wajibAnalis, {})).res.kode, 403);
 });
 
 test('periksaAsal: permintaan pengubah dari asal lain ditolak, GET dan asal sama lolos', async () => {

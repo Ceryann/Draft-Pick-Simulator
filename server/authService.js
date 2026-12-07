@@ -217,6 +217,12 @@ async function daftarPengguna() {
   return semua.map(publik).sort((a, b) => a.username.localeCompare(b.username));
 }
 
+// Pendaftaran mandiri: selalu membuat akun dengan peran "analis" setelah setup admin selesai.
+async function daftarAkun(body) {
+  if ((await jumlahPengguna()) === 0) throw new AppError(409, 'Belum ada admin. Lakukan setup admin lebih dulu.');
+  return buatPengguna({ username: body.username, nama: body.nama, sandi: body.sandi, peran: 'analis' });
+}
+
 async function buatPengguna(body) {
   const username = usernameValid(body.username);
   const doc = {
@@ -285,6 +291,8 @@ function wajibMasuk({ secure = false } = {}) {
 }
 const wajibAdmin = (req, res, next) => (req.pelaku && req.pelaku.peran === 'admin'
   ? next() : res.status(403).json({ galat: 'Hanya admin yang boleh melakukan ini.' }));
+const wajibAnalis = (req, res, next) => (req.pelaku && req.pelaku.peran === 'analis'
+  ? next() : res.status(403).json({ galat: 'Role admin tidak dapat menjalankan simulasi atau rekap pertandingan. Gunakan akun analis.' }));
 
 // Pertahanan CSRF tambahan di atas SameSite=Lax: permintaan pengubah data dari asal lain ditolak.
 function periksaAsal(req, res, next) {
@@ -301,6 +309,6 @@ function periksaAsal(req, res, next) {
 module.exports = {
   init, aturJam, resetPercobaan, PERAN, COOKIE, SESI_MS, GAGAL_MAKS,
   hashSandi, periksaSandi, usernameValid, sandiValid,
-  status, setupAdmin, login, sesiDari, logout, gantiSandi, daftarPengguna, buatPengguna, ubahPengguna,
-  bacaCookie, cookieMasuk, cookieHapus, tokenDari, wajibMasuk, wajibAdmin, periksaAsal,
+  status, setupAdmin, daftarAkun, login, sesiDari, logout, gantiSandi, daftarPengguna, buatPengguna, ubahPengguna,
+  bacaCookie, cookieMasuk, cookieHapus, tokenDari, wajibMasuk, wajibAdmin, wajibAnalis, periksaAsal,
 };

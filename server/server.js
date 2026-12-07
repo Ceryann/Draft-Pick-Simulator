@@ -46,10 +46,7 @@ function ambilField(cfg, body) {
   return out;
 }
 
-async function main() {
-  const client = new MongoClient(URI);
-  await client.connect();
-  const db = client.db(DB_NAME);
+function buatApp(db, { secure = SECURE, trustProxy = process.env.TRUST_PROXY === 'true' } = {}) {
   svc.init(db);
   timSvc.init(db);
   analisisSvc.init(db);
@@ -57,19 +54,9 @@ async function main() {
   akses.init(db);
   const c = (n) => db.collection(n);
 
-  const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((x) => x.name);
-  if (!['draft_format', 'v_draft_board', 'spell', 'emblem', 'tim_master', 'turnamen'].every((n) => names.includes(n))) {
-    console.error('Database "' + DB_NAME + '" belum diisi atau belum diperbarui. Jalankan dulu: npm run seed');
-    process.exit(1);
-  }
-  if (!['pengguna', 'sesi'].every((n) => names.includes(n))) {
-    console.error('Database "' + DB_NAME + '" belum punya koleksi pengguna dan sesi (tahap 5). Jalankan: npm run seed (database baru) atau npm run migrasi (database yang sudah berisi data).');
-    process.exit(1);
-  }
-
   const app = express();
   app.disable('x-powered-by');
-  if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1); // di belakang proxy HTTPS: req.ip dan cookie Secure
+  if (trustProxy) app.set('trust proxy', 1); // di belakang proxy HTTPS: req.ip dan cookie Secure
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -83,26 +70,33 @@ async function main() {
   // Urutan penting: rute publik (setup, login, logout) didaftarkan SEBELUM wajibMasuk; semua rute /api setelahnya
   // hanya bisa diakses setelah login. Halaman statis (layar login) tetap terbuka.
   const wajibAdmin = authSvc.wajibAdmin;
+  const wajibAnalis = authSvc.wajibAnalis;
   app.use('/api', authSvc.periksaAsal);
   app.get('/api/auth/status', h(async (req, res) => res.json(await authSvc.status())));
   app.post('/api/auth/setup', h(async (req, res) => {
     const r = await authSvc.setupAdmin(req.body);
     const sesi = await authSvc.login({ username: r.pengguna.username, sandi: req.body.sandi }, req.ip);
-    res.setHeader('Set-Cookie', authSvc.cookieMasuk(sesi.token, sesi.maxAgeMs, SECURE));
+    res.setHeader('Set-Cookie', authSvc.cookieMasuk(sesi.token, sesi.maxAgeMs, secure));
     res.status(201).json({ pengguna: sesi.pengguna, diserahkan: r.diserahkan });
+  }));
+  app.post('/api/auth/register', h(async (req, res) => {
+    const p = await authSvc.daftarAkun(req.body);
+    const sesi = await authSvc.login({ username: p.username, sandi: req.body.sandi }, req.ip);
+    res.setHeader('Set-Cookie', authSvc.cookieMasuk(sesi.token, sesi.maxAgeMs, secure));
+    res.status(201).json({ pengguna: sesi.pengguna });
   }));
   app.post('/api/auth/login', h(async (req, res) => {
     const sesi = await authSvc.login(req.body, req.ip);
-    res.setHeader('Set-Cookie', authSvc.cookieMasuk(sesi.token, sesi.maxAgeMs, SECURE));
+    res.setHeader('Set-Cookie', authSvc.cookieMasuk(sesi.token, sesi.maxAgeMs, secure));
     res.json({ pengguna: sesi.pengguna });
   }));
   app.post('/api/auth/logout', h(async (req, res) => {
     await authSvc.logout(authSvc.tokenDari(req));
-    res.setHeader('Set-Cookie', authSvc.cookieHapus(SECURE));
+    res.setHeader('Set-Cookie', authSvc.cookieHapus(secure));
     res.json({ keluar: true });
   }));
 
-  app.use('/api', authSvc.wajibMasuk({ secure: SECURE }));
+  app.use('/api', authSvc.wajibMasuk({ secure }));
   app.get('/api/auth/saya', (req, res) => res.json({ pengguna: req.pelaku }));
   app.post('/api/auth/sandi', h(async (req, res) => res.json(await authSvc.gantiSandi(req.pelaku, req.idSesi, req.body))));
   app.get('/api/pengguna', wajibAdmin, h(async (req, res) => res.json(await authSvc.daftarPengguna())));
@@ -222,6 +216,9 @@ async function main() {
     await setRoleHero(req.params.id, req.body.utama, req.body.sekunder);
     res.json({ ok: true });
   }));
+
+  // Role admin hanya mengelola data master dan pengguna; simulasi & rekap pertandingan khusus analis.
+  app.use(['/api/players', '/api/tim', '/api/turnamen', '/api/matches', '/api/stats', '/api/analisis'], wajibAnalis);
 
   // ---------------- Pemain ----------------
   // ?id_tim= untuk satu roster; pemain nonaktif hanya muncul dengan ?semua=1
@@ -442,7 +439,7 @@ async function main() {
   app.get('/api/analisis/turnamen/:id', cekTurnamen, h(async (req, res) => res.json(await analisisSvc.analisisTurnamen(req.params.id))));
   app.get('/api/analisis/pemain/:id', cekPemain, h(async (req, res) => res.json(await analisisSvc.analisisPemain(req.params.id))));
 
-  require('./rutaUx').pasang(app, { db, h, cekMatch });
+  require('./rutaUx').pasang(app, { db, h, cekMatch, wajibAnalis });
 
   // ---------------- Galat ----------------
   app.use('/api', (req, res) => res.status(404).json({ galat: 'Endpoint tidak ditemukan.' }));
@@ -477,6 +474,25 @@ async function main() {
     res.status(status).json({ galat });
   });
 
+  return app;
+}
+
+async function main() {
+  const client = new MongoClient(URI);
+  await client.connect();
+  const db = client.db(DB_NAME);
+
+  const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((x) => x.name);
+  if (!['draft_format', 'v_draft_board', 'spell', 'emblem', 'tim_master', 'turnamen'].every((n) => names.includes(n))) {
+    console.error('Database "' + DB_NAME + '" belum diisi atau belum diperbarui. Jalankan dulu: npm run seed');
+    process.exit(1);
+  }
+  if (!['pengguna', 'sesi'].every((n) => names.includes(n))) {
+    console.error('Database "' + DB_NAME + '" belum punya koleksi pengguna dan sesi (tahap 5). Jalankan: npm run seed (database baru) atau npm run migrasi (database yang sudah berisi data).');
+    process.exit(1);
+  }
+
+  const app = buatApp(db);
   app.listen(PORT, () => {
     console.log(envInfo.dimuat ? 'Konfigurasi dimuat dari .env' : '.env tidak ditemukan, memakai nilai bawaan');
     console.log('MongoDB : ' + samarkanUri(URI) + ' (database: ' + DB_NAME + ')');
@@ -484,4 +500,8 @@ async function main() {
   });
 }
 
-main().catch((e) => { console.error('Gagal memulai server:', e.message); process.exit(1); });
+if (require.main === module) {
+  main().catch((e) => { console.error('Gagal memulai server:', e.message); process.exit(1); });
+}
+
+module.exports = { buatApp };

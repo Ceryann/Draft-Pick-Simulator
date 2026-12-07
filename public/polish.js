@@ -10,6 +10,7 @@
   // Beranda
   // ---------------------------------------------------------------------
   async function berandaPolish() {
+    if (admin_()) return berandaAdmin();
     const [r, ring, jalan, jadwal] = await Promise.all([
       api('/api/matches?limit=5'), api('/api/stats/ringkasan'),
       api('/api/matches?status=Berlangsung&limit=5'), api('/api/matches?status=Terjadwal&limit=5'),

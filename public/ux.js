@@ -270,7 +270,7 @@
         return `
         <div class="hero-card${pakai ? ' terpakai' : ''}${pilih ? ' dipilih' : ''}" data-id="${esc(h._id)}" role="button" ${pakai ? 'aria-disabled="true"' : 'tabindex="0"'} aria-pressed="${pilih}"
           aria-label="${esc(h.nama_hero)}${pakai ? ', sudah dipakai di match ini' : ''}" title="${pakai ? 'Sudah dipakai di match ini' : ''}">
-          <div class="avatar" style="background:${warnaHero(h.nama_hero)}" aria-hidden="true">${esc(h.nama_hero[0])}</div>
+          <div class="avatar" style="background:${warnaHero(h.nama_hero)}" aria-hidden="true"><img src="/img/hero/${esc(h._id)}.webp" alt="" loading="lazy" onerror="this.remove()">${esc(h.nama_hero[0])}</div>
           <div class="nama">${esc(h.nama_hero)}</div><div class="role">${esc((h.roles[0] || {}).nama_role || '')}</div></div>`;
       }).join('') : '<div class="text-secondary p-3">Hero tidak ditemukan.</div>';
       const pilihKartu = (k) => {
