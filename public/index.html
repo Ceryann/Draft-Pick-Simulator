@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0a0612">
+  <meta name="theme-color" content="#262262">
   <title>Draft Pick Simulator</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,17 +17,17 @@
     <div class="container-xl">
       <a class="navbar-brand" href="#/">
         <svg class="logo" viewBox="0 0 28 28" aria-hidden="true">
-          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#e879f9"/></linearGradient></defs>
+          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9a5c"/><stop offset="1" stop-color="#f16623"/></linearGradient></defs>
           <path d="M14 1.8 25.4 9.6 21.4 25H6.6L2.6 9.6Z" fill="url(#lg)"/>
-          <path d="M14 1.8 10.2 12.6 14 25 17.8 12.6Z" fill="#fff" fill-opacity=".22"/>
-          <path d="M2.6 9.6h22.8M10.2 12.6 6.6 25M17.8 12.6 21.4 25" stroke="#fff" stroke-opacity=".35" stroke-width=".8" fill="none"/>
+          <path d="M14 1.8 10.2 12.6 14 25 17.8 12.6Z" fill="#262262" fill-opacity=".35"/>
+          <path d="M2.6 9.6h22.8M10.2 12.6 6.6 25M17.8 12.6 21.4 25" stroke="#fff" stroke-opacity=".4" stroke-width=".8" fill="none"/>
         </svg>
         <span>Draft Pick <span class="text-info">Simulator</span></span>
       </a>
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#menu" aria-label="Menu">
         <span class="navbar-toggler-icon"></span>
       </button>
-      <div class="collapse navbar-collapse d-none" id="menu">
+      <div class="collapse navbar-collapse" id="menu">
         <ul class="navbar-nav me-auto">
           <li class="nav-item"><a class="nav-link" data-nav="beranda" href="#/">Beranda</a></li>
           <li class="nav-item"><a class="nav-link" data-nav="setup" href="#/setup">Match Baru</a></li>
@@ -35,20 +35,12 @@
           <li class="nav-item"><a class="nav-link" data-nav="tim" href="#/tim">Tim &amp; Roster</a></li>
           <li class="nav-item"><a class="nav-link" data-nav="turnamen" href="#/turnamen">Turnamen</a></li>
           <li class="nav-item"><a class="nav-link" data-nav="pemain" href="#/pemain">Pemain</a></li>
-          <li class="nav-item"><a class="nav-link" data-nav="analisis" href="#/analisis">Analisis</a></li>
-          <li class="nav-item" data-admin hidden><a class="nav-link" data-nav="admin" href="#/admin">Data Master</a></li>
-          <li class="nav-item" data-admin hidden><a class="nav-link" data-nav="pengguna" href="#/pengguna">Pengguna</a></li>
+          <li class="nav-item"><a class="nav-link" data-nav="admin" href="#/admin">Admin</a></li>
         </ul>
-        <div class="d-flex align-items-center gap-2 akun-menu" id="akun">
-          <a class="small text-decoration-none akun-nama" data-nav="akun" href="#/akun" title="Akun saya"><span id="akun-nama"></span> <span class="badge text-bg-secondary" id="akun-peran"></span></a>
-          <button class="btn btn-sm btn-outline-secondary" id="btn-keluar" type="button">Keluar</button>
-        </div>
       </div>
     </div>
   </nav>
 
-  <!-- Pengumuman untuk pembaca layar: giliran draft berganti tanpa memuat ulang halaman -->
-  <div id="pengumuman" class="visually-hidden" role="status" aria-live="polite"></div>
   <main id="app" class="container-xl py-4"></main>
   <div id="toasts" class="toast-container position-fixed bottom-0 end-0 p-3"></div>
 
