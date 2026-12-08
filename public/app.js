@@ -671,7 +671,7 @@ async function draft(id) {
       return `
       <div class="hero-card${pakai ? ' terpakai' : ''}${pilih ? ' dipilih' : ''}" data-id="${esc(h._id)}" role="button" ${pakai ? 'aria-disabled="true"' : 'tabindex="0"'} aria-pressed="${pilih}"
         aria-label="${esc(h.nama_hero)}${pakai ? ', sudah dipakai di match ini' : ''}" title="${pakai ? 'Sudah dipakai di match ini' : ''}">
-        <div class="avatar" style="background:${warnaHero(h.nama_hero)}" aria-hidden="true">${esc(h.nama_hero[0])}</div>
+        <div class="avatar" style="background:${warnaHero(h.nama_hero)}" aria-hidden="true">${esc(h.nama_hero[0])}<img src="img/hero/${esc(h.nama_hero.toLowerCase().replace(/[^a-z0-9]/g, ''))}.png" alt="" loading="lazy" onerror="this.remove()"></div>
         <div class="nama">${esc(h.nama_hero)}</div><div class="role">${esc((h.roles[0] || {}).nama_role || '')}</div></div>`;
     }).join('')
       : '<div class="text-secondary p-3">Hero tidak ditemukan.</div>';
