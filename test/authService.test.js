@@ -207,6 +207,26 @@ test('ubahPengguna: nonaktifkan atau reset sandi mencabut sesi; admin terakhir d
   await galat(auth.ubahPengguna(admin, 'U999', {}), 404);
 });
 
+test('hapusPengguna: menghapus akun dan sesinya; diri sendiri, admin terakhir, dan pemilik data dilindungi', async () => {
+  const { db, admin, analis } = await adminDanAnalis();
+  const { token } = await auth.login({ username: 'rina', sandi: 'rahasia-rina' }, 'ip');
+
+  await galat(auth.hapusPengguna(admin, admin._id), 409, /sendiri/);
+  await galat(auth.hapusPengguna(admin, 'U999'), 404);
+
+  // Analis yang sudah punya data tidak bisa dihapus
+  await db.collection('tim_master').insertOne({ _id: 'TM001', nama_tim: 'ONIC', id_pemilik: analis._id });
+  await galat(auth.hapusPengguna(admin, analis._id), 409, /memiliki data/);
+
+  // Analis tanpa data bisa dihapus beserta sesinya
+  const baru = await auth.buatPengguna({ username: 'budi', sandi: 'sandi-budi-1' });
+  const tb = (await auth.login({ username: 'budi', sandi: 'sandi-budi-1' }, 'ip')).token;
+  assert.deepEqual(await auth.hapusPengguna(admin, baru._id), { dihapus: true });
+  assert.equal(await auth.sesiDari(tb), null);
+  assert.ok(await auth.sesiDari(token)); // sesi analis lain tidak ikut terhapus
+  await galat(auth.hapusPengguna(admin, baru._id), 404);
+});
+
 // ---------------- Cookie dan middleware ----------------
 function balasan() {
   const r = { kode: 200, header: {}, badan: null };

@@ -102,6 +102,7 @@ function buatApp(db, { secure = SECURE, trustProxy = process.env.TRUST_PROXY ===
   app.get('/api/pengguna', wajibAdmin, h(async (req, res) => res.json(await authSvc.daftarPengguna())));
   app.post('/api/pengguna', wajibAdmin, h(async (req, res) => res.status(201).json(await authSvc.buatPengguna(req.body))));
   app.put('/api/pengguna/:id', wajibAdmin, h(async (req, res) => res.json(await authSvc.ubahPengguna(req.pelaku, req.params.id, req.body))));
+  app.delete('/api/pengguna/:id', wajibAdmin, h(async (req, res) => res.json(await authSvc.hapusPengguna(req.pelaku, req.params.id))));
 
   // Pemeriksaan kepemilikan per rute: analis hanya boleh menyentuh data miliknya (lihat akses.js).
   const cek = (fn) => h(async (req, res, next) => { await fn(req.pelaku, req.params.id); next(); });
@@ -318,40 +319,73 @@ function buatApp(db, { secure = SECURE, trustProxy = process.env.TRUST_PROXY ===
     if (dari || sampai) filter.tanggal_match = Object.assign(dari ? { $gte: dari } : {}, sampai ? { $lte: sampai } : {});
     if (req.query.id_format) filter.id_format = req.query.id_format;
     if (['Terjadwal', 'Berlangsung', 'Selesai'].includes(req.query.status)) filter.status = req.query.status;
-    if (['Live', 'Replay'].includes(req.query.mode)) filter.mode = req.query.mode;
     if (req.query.id_turnamen) filter.id_turnamen = req.query.id_turnamen;
     if (req.query.id_tim) filter._id = { $in: await c('team').distinct('id_match', { id_tim_master: req.query.id_tim }) };
     const limit = angka(req.query.limit, 10, 1, 50), halaman = angka(req.query.halaman, 1, 1, 100000);
     const [r] = await c('match').aggregate([
-      { $match: filter }, { $sort: { tanggal_match: -1 } },
+      { $match: filter },
+      { $sort: { game_ke: 1, tanggal_match: 1 } },
+      {
+        $group: {
+          _id: { $ifNull: ['$id_seri', '$_id'] },
+          match_id: { $first: '$_id' },
+          id_format: { $first: '$id_format' },
+          tanggal_match: { $max: '$tanggal_match' },
+          status: { $first: '$status' },
+          pemenang: { $first: '$pemenang' },
+          durasi_draft_detik: { $sum: '$durasi_draft_detik' },
+          nama_match: { $first: '$nama_match' },
+          tahap: { $first: '$tahap' },
+          game_ke: { $first: '$game_ke' },
+          id_seri: { $first: '$id_seri' },
+          bo: { $first: '$bo' },
+          id_turnamen: { $first: '$id_turnamen' },
+        },
+      },
+      { $sort: { tanggal_match: -1 } },
       {
         $facet: {
           data: [
             { $skip: (halaman - 1) * limit }, { $limit: limit },
             { $lookup: { from: 'draft_format', localField: 'id_format', foreignField: '_id', as: 'f' } },
-            { $lookup: { from: 'team', localField: '_id', foreignField: 'id_match', as: 't' } },
+            { $lookup: { from: 'team', localField: 'match_id', foreignField: 'id_match', as: 't' } },
             { $lookup: { from: 'turnamen', localField: 'id_turnamen', foreignField: '_id', as: 'tr' } },
-            { $project: { id_format: 1, tanggal_match: 1, status: 1, pemenang: 1, durasi_draft_detik: 1, mode: 1, tahap: 1, game_ke: 1, id_turnamen: 1, turnamen: { $first: '$tr.nama_turnamen' }, format: { $first: '$f.nama_format' }, tim: { $map: { input: '$t', as: 'x', in: { warna: '$$x.warna_aksi', nama: '$$x.nama_tim' } } } } },
+            { $project: { _id: '$match_id', id_format: 1, tanggal_match: 1, status: 1, pemenang: 1, durasi_draft_detik: 1, nama_match: 1, tahap: 1, game_ke: 1, id_seri: 1, bo: 1, id_turnamen: 1, turnamen: { $first: '$tr.nama_turnamen' }, format: { $first: '$f.nama_format' }, tim: { $map: { input: '$t', as: 'x', in: { warna: '$$x.warna_aksi', nama: '$$x.nama_tim' } } } } },
           ],
           total: [{ $count: 'n' }],
         },
       },
     ]).toArray();
+    for (const m of r.data) {
+      if (!m.id_seri) continue;
+      const seri = await svc.infoSeri(m.id_seri);
+      if (!seri) continue;
+      m.seri = seri;
+      const aktif = seri.games.find((g) => g.status === 'Berlangsung') || seri.games.find((g) => g.status === 'Terjadwal');
+      m.status = aktif ? aktif.status : 'Selesai';
+      if (aktif) m.id_lanjut = aktif._id;
+    }
     res.json({ data: r.data, total: r.total.length ? r.total[0].n : 0, halaman, limit });
   }));
 
-  // Detail match = view v_match_lengkap (embedding)
+  // Detail match = view v_match_lengkap (embedding) + info seri BO bila ada
   app.get('/api/matches/:id', cekMatch, h(async (req, res) => {
     const m = await c('v_match_lengkap').findOne({ _id: req.params.id });
     if (!m) throw new AppError(404, 'Match tidak ditemukan.');
-    const board = await c('v_draft_board').find({ id_match: req.params.id }).sort({ turn_number: 1 }).toArray();
-    res.json({ match: m, board });
+    const [board, seri] = await Promise.all([
+      c('v_draft_board').find({ id_match: req.params.id }).sort({ turn_number: 1 }).toArray(),
+      m.id_seri ? svc.infoSeri(m.id_seri) : null,
+    ]);
+    res.json({ match: m, board, seri });
   }));
 
   app.get('/api/matches/:id/state', cekMatch, h(async (req, res) => res.json(await svc.getState(req.params.id))));
+  app.post('/api/matches/:id/next', cekMatch, h(async (req, res) => res.status(201).json(await svc.buatGameBerikutnya(req.params.id, req.body))));
   app.post('/api/matches/:id/actions', cekMatch, h(async (req, res) => res.status(201).json(await svc.lakukanAksi(req.params.id, req.body))));
   app.put('/api/matches/:id/actions/:turn', cekMatch, h(async (req, res) => res.json(await svc.ubahAksi(req.params.id, req.params.turn, req.body))));
   app.post('/api/matches/:id/start', cekMatch, h(async (req, res) => res.json(await svc.mulaiMatch(req.params.id))));
+  app.post('/api/matches/:id/cancel', cekMatch, h(async (req, res) => res.json(await svc.batalkanMatch(req.params.id))));
+  app.delete('/api/matches/:id/riwayat', cekMatch, h(async (req, res) => res.json(await svc.hapusRiwayat(req.params.id, { seri: req.query.seri === '1' }))));
   app.delete('/api/matches/:id', cekMatch, h(async (req, res) => res.json(await svc.batalkanJadwal(req.params.id))));
   app.delete('/api/matches/:id/actions/last', cekMatch, h(async (req, res) => res.json(await svc.batalkanAksiTerakhir(req.params.id))));
   app.post('/api/matches/:id/finish', cekMatch, h(async (req, res) => res.json(await svc.tutupMatch(req.params.id, req.body.pemenang || null))));
@@ -426,7 +460,6 @@ function buatApp(db, { secure = SECURE, trustProxy = process.env.TRUST_PROXY ===
       ...akses.sebatas(await akses.idMatchMilik(req.pelaku), 'id_match'),
       { $match: { status: 'Selesai', durasi_detik: { $exists: true } } },
       { $lookup: { from: 'match', localField: 'id_match', foreignField: '_id', as: 'm' } }, { $unwind: '$m' },
-      { $match: { 'm.mode': { $ne: 'Replay' } } }, // durasi hanya bermakna untuk draft Live
       { $group: { _id: '$m.id_format', rata2: { $avg: '$durasi_detik' }, tercepat: { $min: '$durasi_detik' }, terlama: { $max: '$durasi_detik' } } },
       { $lookup: { from: 'draft_format', localField: '_id', foreignField: '_id', as: 'f' } },
       { $project: { _id: 1, format: { $first: '$f.nama_format' }, rata2: { $round: ['$rata2', 1] }, tercepat: 1, terlama: 1 } },
@@ -477,6 +510,32 @@ function buatApp(db, { secure = SECURE, trustProxy = process.env.TRUST_PROXY ===
   return app;
 }
 
+async function pastikanSkemaBo(db) {
+  const info = await db.listCollections({ name: 'match' }).toArray();
+  const val = info[0] && info[0].options && info[0].options.validator;
+  const schema = val && ((val.$and && val.$and[0] && val.$and[0].$jsonSchema) || val.$jsonSchema);
+  const props = schema && schema.properties;
+  if (!props) return;
+  let ubah = false;
+  if (!props.id_seri || !props.bo) {
+    props.id_seri = { bsonType: 'string', minLength: 1 };
+    props.bo = { enum: [1, 3, 5, 7] };
+    ubah = true;
+  }
+  if (!props.nama_match) {
+    props.nama_match = { bsonType: 'string', minLength: 1, maxLength: 80 };
+    ubah = true;
+  }
+  if (Array.isArray(schema.required) && schema.required.includes('mode')) {
+    schema.required = schema.required.filter((x) => x !== 'mode');
+    ubah = true;
+  }
+  if (ubah) {
+    await db.command({ collMod: 'match', validator: val, validationLevel: 'strict', validationAction: 'error' });
+    await db.collection('match').createIndex({ id_seri: 1, game_ke: 1 }, { name: 'idx_match_seri', partialFilterExpression: { id_seri: { $type: 'string' } } });
+  }
+}
+
 async function main() {
   const client = new MongoClient(URI);
   await client.connect();
@@ -491,6 +550,7 @@ async function main() {
     console.error('Database "' + DB_NAME + '" belum punya koleksi pengguna dan sesi (tahap 5). Jalankan: npm run seed (database baru) atau npm run migrasi (database yang sudah berisi data).');
     process.exit(1);
   }
+  await pastikanSkemaBo(db);
 
   const app = buatApp(db);
   app.listen(PORT, () => {
@@ -504,4 +564,4 @@ if (require.main === module) {
   main().catch((e) => { console.error('Gagal memulai server:', e.message); process.exit(1); });
 }
 
-module.exports = { buatApp };
+module.exports = { buatApp, pastikanSkemaBo };

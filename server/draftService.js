@@ -5,16 +5,15 @@
  * ditegakkan oleh unique index (uq_match_hero, uq_match_turn) serta validator di MongoDB.
  * Pemeriksaan di file ini hanya untuk pesan galat yang ramah dan aturan tambahan (pemain/lane/skin/spell/emblem).
  *
- * Dua mode pencatatan:
- *  - Live   : match dicatat saat berlangsung. Ada timer, durasi tiap giliran dicatat, dan detail pick
- *             (pemain, lane, spell, emblem) boleh menyusul setelah draft selesai.
- *  - Replay : match dicatat dari VOD/replay pada tanggal lain. Tanpa timer dan tanpa durasi.
- * Match Live boleh dijadwalkan lebih dulu (status Terjadwal) lalu dimulai saat pertandingan berjalan.
+ * Dua mode pencatatan digabung menjadi satu alur terpadu: match dapat langsung dimulai
+ * atau dijadwalkan (status Terjadwal), dengan tanggal pertandingan opsional (bawaan hari ini).
+ * Timer dan durasi giliran opsional, serta detail pick (pemain, lane, skin, spell, emblem)
+ * boleh diisi langsung saat draft maupun dilengkapi setelah draft selesai.
  */
 
 const LANES = ['EXP Lane', 'Jungle', 'Mid Lane', 'Gold Lane', 'Roam'];
 const SISI = ['BLUE', 'RED'];
-const MODE = ['Live', 'Replay'];
+const BO_PILIHAN = [1, 3, 5, 7];
 const DETAIL_PICK = ['id_player', 'lane', 'id_skin', 'id_spell', 'id_emblem'];
 
 class AppError extends Error {
@@ -36,6 +35,13 @@ async function idBerikut(koleksi, awalan, lebar) {
     .collation({ locale: 'en_US', numericOrdering: true }).sort({ _id: -1 }).limit(1).toArray();
   const n = t.length ? parseInt(t[0]._id.slice(awalan.length), 10) + 1 : 1;
   return awalan + String(n).padStart(lebar, '0');
+}
+
+async function idSeriBerikut() {
+  const t = await c('match').find({ id_seri: { $exists: true } }, { projection: { id_seri: 1 } })
+    .collation({ locale: 'en_US', numericOrdering: true }).sort({ id_seri: -1 }).limit(1).toArray();
+  const n = t.length && typeof t[0].id_seri === 'string' ? parseInt(t[0].id_seri.slice(2), 10) + 1 : 1;
+  return 'SR' + String(n).padStart(3, '0');
 }
 
 // ---------------------------------------------------------------------
@@ -71,9 +77,6 @@ async function timUntuk(id, sisi) {
 // `pemilik` (tahap 5): id pengguna yang membuat match. Tim Blue, tim Red, dan turnamen harus satu pemilik;
 // match mengikuti pemilik itu. Tanpa `pemilik` (admin atau data lama) pemiliknya diambil dari tim Blue.
 async function buatMatch(body, pemilik) {
-  const mode = body.mode || 'Live';
-  if (!MODE.includes(mode)) throw new AppError(400, 'Mode harus Live atau Replay.');
-
   if (!isi(body.id_tim_biru) || !isi(body.id_tim_merah)) throw new AppError(400, 'Pilih tim Blue dan tim Red.');
   if (body.id_tim_biru === body.id_tim_merah) throw new AppError(400, 'Tim Blue dan Red tidak boleh sama.');
   const [biru, merah] = await Promise.all([timUntuk(body.id_tim_biru, 'Blue'), timUntuk(body.id_tim_merah, 'Red')]);
@@ -87,39 +90,53 @@ async function buatMatch(body, pemilik) {
     if (!turnamen || turnamen.id_pemilik !== pemilikMatch) throw new AppError(400, 'Turnamen tidak ditemukan.');
     if (turnamen.aktif === false) throw new AppError(409, 'Turnamen ' + turnamen.nama_turnamen + ' nonaktif.');
   }
+  const namaMatch = rapikan(body.nama_match);
+  if ([...namaMatch].length > 80) throw new AppError(400, 'Nama match maksimal 80 karakter.');
   const tahap = rapikan(body.tahap);
   if ([...tahap].length > 40) throw new AppError(400, 'Tahap maksimal 40 karakter.');
+  let bo = 1;
+  if (isi(body.bo)) {
+    bo = Number(body.bo);
+    if (!BO_PILIHAN.includes(bo)) throw new AppError(400, 'BO harus 1, 3, 5, atau 7.');
+  }
   let gameKe;
   if (isi(body.game_ke)) {
     gameKe = Number(body.game_ke);
     if (!Number.isInteger(gameKe) || gameKe < 1 || gameKe > 99) throw new AppError(400, 'Game ke- harus bilangan bulat 1 sampai 99.');
   }
-  if ((tahap || gameKe) && !turnamen) throw new AppError(400, 'Tahap dan game ke- hanya untuk match yang masuk turnamen.');
+  if ((tahap || gameKe) && !turnamen && bo === 1) throw new AppError(400, 'Tahap dan game ke- hanya untuk match yang masuk turnamen.');
+  if (tahap && !turnamen) throw new AppError(400, 'Tahap hanya untuk match yang masuk turnamen.');
 
   // Format: pilihan sendiri, atau format bawaan turnamen
   const idFormat = isi(body.id_format) ? body.id_format : (turnamen && turnamen.id_format);
   const format = idFormat ? await c('draft_format').findOne({ _id: idFormat, aktif: true }) : null;
   if (!format) throw new AppError(400, 'Format pertandingan tidak ditemukan atau tidak aktif.');
+  if (format.kategori === 'Ranked' && bo > 1) throw new AppError(400, 'Format Ranked hanya 1 game (tidak menggunakan BO).');
+  if (bo > 1 && !gameKe) gameKe = 1;
 
   // Waktu dan status awal
   const terjadwal = benar(body.terjadwal);
   let status = 'Berlangsung', tanggalMatch = new Date();
-  if (mode === 'Replay') {
-    if (terjadwal) throw new AppError(400, 'Match Replay tidak bisa dijadwalkan.');
-    if (!isi(body.tanggal_match)) throw new AppError(400, 'Isi tanggal pertandingan yang di-replay.');
-    tanggalMatch = parseTanggal(body.tanggal_match, 'Tanggal pertandingan');
-  } else if (terjadwal) {
+  if (terjadwal) {
+    if (isi(body.tanggal_match)) throw new AppError(400, 'Match terjadwal memakai waktu jadwal, bukan tanggal terpisah.');
     if (!isi(body.jadwal)) throw new AppError(400, 'Isi waktu jadwal pertandingan.');
     status = 'Terjadwal';
     tanggalMatch = parseWaktu(body.jadwal, 'Jadwal');
+  } else if (isi(body.tanggal_match)) {
+    tanggalMatch = parseTanggal(body.tanggal_match, 'Tanggal pertandingan');
   }
 
   const idM = await idBerikut('match', 'M', 3);
   const idT = await idBerikut('team', 'T', 4);
   const n = parseInt(idT.slice(1), 10);
-  const doc = { _id: idM, id_format: format._id, mode, tanggal_match: tanggalMatch, status };
+  const doc = { _id: idM, id_format: format._id, tanggal_match: tanggalMatch, status };
   if (pemilikMatch) doc.id_pemilik = pemilikMatch;
   if (turnamen) doc.id_turnamen = turnamen._id;
+  if (namaMatch) doc.nama_match = namaMatch;
+  if (bo > 1) {
+    doc.id_seri = await idSeriBerikut();
+    doc.bo = bo;
+  }
   if (tahap) doc.tahap = tahap;
   if (gameKe) doc.game_ke = gameKe;
   const tim = [
@@ -147,6 +164,123 @@ async function mulaiMatch(idMatch) {
   return getState(idMatch);
 }
 
+// Ringkasan seri BO3/BO5/BO7: jumlah kemenangan per tim, status selesai, dan daftar game.
+async function infoSeri(idSeri) {
+  if (!idSeri) return null;
+  const games = await c('match').find({ id_seri: idSeri }).sort({ game_ke: 1, tanggal_match: 1 }).toArray();
+  if (!games.length) return null;
+  const teams = await c('team').find({ id_match: { $in: games.map((g) => g._id) } }).toArray();
+  const byMatch = new Map();
+  for (const t of teams) {
+    if (!byMatch.has(t.id_match)) byMatch.set(t.id_match, {});
+    byMatch.get(t.id_match)[t.warna_aksi] = t;
+  }
+  const g1 = byMatch.get(games[0]._id) || {};
+  const timA = g1.BLUE ? { id_tim_master: g1.BLUE.id_tim_master, nama_tim: g1.BLUE.nama_tim, skor: 0 } : null;
+  const timB = g1.RED ? { id_tim_master: g1.RED.id_tim_master, nama_tim: g1.RED.nama_tim, skor: 0 } : null;
+  const samaTim = (a, b) => a && b && (a.id_tim_master && b.id_tim_master ? a.id_tim_master === b.id_tim_master : a.nama_tim === b.nama_tim);
+
+  const daftarGame = games.map((g) => {
+    const tm = byMatch.get(g._id) || {};
+    const tMenang = g.status === 'Selesai' && g.pemenang ? tm[g.pemenang] : null;
+    if (tMenang) {
+      if (samaTim(tMenang, timA)) timA.skor += 1;
+      else if (samaTim(tMenang, timB)) timB.skor += 1;
+    }
+    return {
+      _id: g._id,
+      game_ke: g.game_ke,
+      status: g.status,
+      pemenang: g.pemenang || null,
+      pemenang_nama: tMenang ? tMenang.nama_tim : null,
+      blue: tm.BLUE ? tm.BLUE.nama_tim : null,
+      red: tm.RED ? tm.RED.nama_tim : null,
+    };
+  });
+
+  const bo = games[0].bo || 1;
+  const butuhMenang = Math.ceil(bo / 2);
+  const pemenangSeri = timA && timA.skor >= butuhMenang ? timA : timB && timB.skor >= butuhMenang ? timB : null;
+  const adaAktif = games.some((g) => g.status !== 'Selesai');
+  return {
+    id_seri: idSeri,
+    bo,
+    butuh_menang: butuhMenang,
+    jumlah_game: games.length,
+    selesai: !!pemenangSeri || (games.length >= bo && !adaAktif),
+    bisa_lanjut: !pemenangSeri && !adaAktif && games.length < bo,
+    pemenang_seri: pemenangSeri ? { id_tim_master: pemenangSeri.id_tim_master, nama_tim: pemenangSeri.nama_tim } : null,
+    tim: [timA, timB].filter(Boolean),
+    games: daftarGame,
+  };
+}
+
+// Membuat game berikutnya di dalam seri BO3/BO5/BO7 yang sama.
+async function buatGameBerikutnya(idMatch, body = {}) {
+  const match = await c('match').findOne({ _id: idMatch });
+  if (!match) throw new AppError(404, 'Match tidak ditemukan.');
+  if (!match.id_seri || !(match.bo > 1)) throw new AppError(400, 'Match ini bukan seri BO (multi-game).');
+
+  const seri = await infoSeri(match.id_seri);
+  if (seri.games.some((g) => g.status !== 'Selesai')) {
+    throw new AppError(409, 'Selesaikan game yang sedang berjalan lebih dulu.');
+  }
+  if (seri.pemenang_seri) {
+    throw new AppError(409, 'Seri BO' + seri.bo + ' sudah selesai dimenangkan oleh ' + seri.pemenang_seri.nama_tim + '.');
+  }
+  if (seri.jumlah_game >= seri.bo) {
+    throw new AppError(409, 'Semua game dalam seri BO' + seri.bo + ' sudah dimainkan.');
+  }
+
+  const lastGame = seri.games[seri.games.length - 1];
+  const lastTeams = await c('team').find({ id_match: lastGame._id }).toArray();
+  const lastBlue = lastTeams.find((t) => t.warna_aksi === 'BLUE');
+  const lastRed = lastTeams.find((t) => t.warna_aksi === 'RED');
+  if (!lastBlue || !lastRed || !lastBlue.id_tim_master || !lastRed.id_tim_master) {
+    throw new AppError(400, 'Tim pada game sebelumnya tidak terhubung ke tim permanen.');
+  }
+
+  const tukar = body.tukar !== false;
+  const [biru, merah] = await Promise.all([
+    timUntuk((tukar ? lastRed : lastBlue).id_tim_master, 'Blue'),
+    timUntuk((tukar ? lastBlue : lastRed).id_tim_master, 'Red'),
+  ]);
+
+  const tanggalMatch = isi(body.tanggal_match)
+    ? parseTanggal(body.tanggal_match, 'Tanggal pertandingan')
+    : (match.tanggal_match ? new Date(match.tanggal_match) : new Date());
+
+  const idM = await idBerikut('match', 'M', 3);
+  const idT = await idBerikut('team', 'T', 4);
+  const n = parseInt(idT.slice(1), 10);
+  const doc = {
+    _id: idM,
+    id_format: match.id_format,
+    id_seri: match.id_seri,
+    bo: match.bo,
+    game_ke: seri.jumlah_game + 1,
+    tanggal_match: tanggalMatch,
+    status: 'Berlangsung',
+  };
+  if (match.id_pemilik) doc.id_pemilik = match.id_pemilik;
+  if (match.id_turnamen) doc.id_turnamen = match.id_turnamen;
+  if (match.nama_match) doc.nama_match = match.nama_match;
+  if (match.tahap) doc.tahap = match.tahap;
+
+  const tim = [
+    { _id: idT, id_match: idM, id_tim_master: biru._id, nama_tim: biru.nama_tim, warna_aksi: 'BLUE' },
+    { _id: 'T' + String(n + 1).padStart(4, '0'), id_match: idM, id_tim_master: merah._id, nama_tim: merah.nama_tim, warna_aksi: 'RED' },
+  ];
+  await c('match').insertOne(doc);
+  try {
+    await c('team').insertMany(tim);
+  } catch (e) {
+    await c('match').deleteOne({ _id: idM });
+    throw e;
+  }
+  return getState(idM);
+}
+
 // Hanya match Terjadwal (belum ada langkah draft) yang boleh dibatalkan.
 async function batalkanJadwal(idMatch) {
   const m = await c('match').findOne({ _id: idMatch });
@@ -155,6 +289,43 @@ async function batalkanJadwal(idMatch) {
   await c('match').deleteOne({ _id: idMatch });
   await c('team').deleteMany({ id_match: idMatch });
   return { dihapus: true };
+}
+
+// Membatalkan match yang sedang dalam fase draft (Berlangsung), ikut menghapus tim dan langkah draftnya.
+async function batalkanMatch(idMatch) {
+  const m = await c('match').findOne({ _id: idMatch });
+  if (!m) throw new AppError(404, 'Match tidak ditemukan.');
+  if (m.status !== 'Berlangsung') throw new AppError(409, 'Hanya match yang sedang berlangsung yang bisa dibatalkan.');
+  await c('draft_action').deleteMany({ id_match: idMatch });
+  await c('team').deleteMany({ id_match: idMatch });
+  await c('match').deleteOne({ _id: idMatch });
+  return { dihapus: true };
+}
+
+async function hapusSatuMatch(m) {
+  if (m.status === 'Selesai' && m.pemenang) {
+    const sisi = new Map((await c('team').find({ id_match: m._id }).toArray()).map((t) => [t._id, t.warna_aksi]));
+    const picks = await c('draft_action').find({ id_match: m._id, tipe_aksi: 'PICK' }).toArray();
+    for (const a of picks) {
+      if (a.id_hero && a.id_player) {
+        await ubahStat(a.id_hero, a.id_player, sisi.get(a.id_team) === m.pemenang, -1);
+      }
+    }
+  }
+  await c('draft_action').deleteMany({ id_match: m._id });
+  await c('team').deleteMany({ id_match: m._id });
+  await c('match').deleteOne({ _id: m._id });
+}
+
+// Menghapus riwayat match (atau seluruh seri BO bila seri=true) dan menarik statistik pemain-hero bila sudah selesai.
+async function hapusRiwayat(idMatch, { seri = false } = {}) {
+  const m = await c('match').findOne({ _id: idMatch });
+  if (!m) throw new AppError(404, 'Match tidak ditemukan.');
+  const daftar = seri && m.id_seri
+    ? await c('match').find({ id_seri: m.id_seri }).toArray()
+    : [m];
+  for (const item of daftar) await hapusSatuMatch(item);
+  return { dihapus: daftar.length };
 }
 
 // ---------------------------------------------------------------------
@@ -180,8 +351,9 @@ async function getState(idMatch) {
   // Awal giliran berjalan: saat langkah sebelumnya dicatat (atau saat match dimulai). Dipakai timer agar tidak reset saat halaman dimuat ulang.
   const terakhir = await c('draft_action').find({ id_match: idMatch }).sort({ turn_number: -1 }).limit(1).toArray();
   const mulaiGiliran = terakhir.length ? terakhir[0].waktu_aksi : match.tanggal_match;
+  const seri = match.id_seri ? await infoSeri(match.id_seri) : null;
   return {
-    match, format, teams, roster,
+    match, format, teams, roster, seri,
     turnamen: turnamen ? { _id: turnamen._id, nama_turnamen: turnamen.nama_turnamen } : null,
     aksi,
     terpakai: aksi.filter((a) => a.id_hero).map((a) => a.id_hero),
@@ -264,8 +436,8 @@ async function lakukanAksi(idMatch, body) {
     status: body.timeout ? 'Timeout' : 'Selesai',
     waktu_aksi: new Date(),
   };
-  // Durasi giliran hanya bermakna untuk match Live; Replay tidak punya timer.
-  if (st.match.mode !== 'Replay') doc.durasi_detik = Math.min(600, Math.max(0, Math.round(Number(body.durasi_detik) || 0)));
+  // Durasi giliran opsional: dicatat bila dikirim oleh timer klien.
+  if (isi(body.durasi_detik)) doc.durasi_detik = Math.min(600, Math.max(0, Math.round(Number(body.durasi_detik) || 0)));
 
   if (!body.timeout) {
     if (!body.id_hero) throw new AppError(400, 'Pilih hero terlebih dahulu.');
@@ -369,13 +541,11 @@ async function tutupMatch(idMatch, pemenang) {
   if (pemenang && !SISI.includes(pemenang)) throw new AppError(400, 'Pemenang harus BLUE atau RED.');
 
   const set = { status: 'Selesai' };
-  if (st.match.mode !== 'Replay') { // durasi draft hanya untuk match Live
-    const total = await c('draft_action').aggregate([
-      { $match: { id_match: idMatch } },
-      { $group: { _id: null, detik: { $sum: '$durasi_detik' } } },
-    ]).toArray();
-    set.durasi_draft_detik = total.length ? total[0].detik : 0;
-  }
+  const total = await c('draft_action').aggregate([
+    { $match: { id_match: idMatch, durasi_detik: { $exists: true } } },
+    { $group: { _id: null, detik: { $sum: '$durasi_detik' }, n: { $sum: 1 } } },
+  ]).toArray();
+  if (total.length && total[0].n > 0) set.durasi_draft_detik = total[0].detik;
   if (pemenang) set.pemenang = pemenang;
   await c('match').updateOne({ _id: idMatch }, { $set: set });
 
@@ -390,6 +560,6 @@ async function tutupMatch(idMatch, pemenang) {
 }
 
 module.exports = {
-  init, AppError, LANES, idBerikut, parseTanggal, ubahStat,
-  buatMatch, mulaiMatch, batalkanJadwal, getState, lakukanAksi, ubahAksi, batalkanAksiTerakhir, tutupMatch,
+  init, AppError, LANES, BO_PILIHAN, idBerikut, parseTanggal, ubahStat, infoSeri,
+  buatMatch, buatGameBerikutnya, mulaiMatch, batalkanJadwal, batalkanMatch, hapusRiwayat, getState, lakukanAksi, ubahAksi, batalkanAksiTerakhir, tutupMatch,
 };

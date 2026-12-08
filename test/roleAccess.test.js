@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buatApp } = require('../server/server');
+const { buatApp, pastikanSkemaBo } = require('../server/server');
 const auth = require('../server/authService');
 const { buatDb } = require('./fakeDb');
 
@@ -157,10 +157,18 @@ test('pemisahan peran HTTP: admin hanya kelola data master & pengguna, tidak bis
 
   const m = await req(base, 'POST', '/api/matches', {
     cookie: analisCookie,
-    body: { id_format: 'F01', id_tim_biru: tBlue.data._id, id_tim_merah: tRed.data._id, id_turnamen: trn.data._id },
+    body: {
+      id_format: 'F01', id_tim_biru: tBlue.data._id, id_tim_merah: tRed.data._id,
+      id_turnamen: trn.data._id, nama_match: 'Sparing SMA 1 Vs SMA 2',
+    },
   });
   assert.equal(m.status, 201);
+  assert.equal(m.data.match.nama_match, 'Sparing SMA 1 Vs SMA 2');
+  assert.equal(m.data.match.mode, undefined);
   const idMatch = m.data.match._id;
+  const daftarM = await req(base, 'GET', '/api/matches', { cookie: analisCookie });
+  assert.equal(daftarM.status, 200);
+  assert.equal(daftarM.data.data[0].nama_match, 'Sparing SMA 1 Vs SMA 2');
 
   for (let i = 1; i <= 4; i++) {
     const aksi = await req(base, 'POST', '/api/matches/' + idMatch + '/actions', {
@@ -205,6 +213,8 @@ test('pemisahan peran HTTP: admin hanya kelola data master & pengguna, tidak bis
     ['POST', '/api/matches/' + idMatch + '/actions', { turn: 1, id_hero: 'H001' }],
     ['PUT', '/api/matches/' + idMatch + '/actions/1', { id_hero: 'H002' }],
     ['POST', '/api/matches/' + idMatch + '/start'],
+    ['POST', '/api/matches/' + idMatch + '/cancel'],
+    ['DELETE', '/api/matches/' + idMatch + '/riwayat'],
     ['DELETE', '/api/matches/' + idMatch],
     ['DELETE', '/api/matches/' + idMatch + '/actions/last'],
     ['POST', '/api/matches/' + idMatch + '/finish', { pemenang: 'BLUE' }],
@@ -230,6 +240,7 @@ test('pemisahan peran HTTP: admin hanya kelola data master & pengguna, tidak bis
     ['GET', '/api/pengguna'],
     ['POST', '/api/pengguna', { username: 'x', sandi: '12345678' }],
     ['PUT', '/api/pengguna/U001', { nama: 'X' }],
+    ['DELETE', '/api/pengguna/U001'],
     ['POST', '/api/master/hero', { nama_hero: 'X' }],
     ['PUT', '/api/master/hero/H001', { nama_hero: 'X' }],
     ['DELETE', '/api/master/hero/H001'],
@@ -239,4 +250,36 @@ test('pemisahan peran HTTP: admin hanya kelola data master & pengguna, tidak bis
     const res = await req(base, method, path, { cookie: analisCookie, body });
     assert.equal(res.status, 403, 'Analis seharusnya 403 pada ' + method + ' ' + path);
   }
+});
+
+test('pastikanSkemaBo: memperbarui validator lama (menambah id_seri, bo, nama_match, dan menghapus mode dari required)', async () => {
+  const val = {
+    $and: [{
+      $jsonSchema: {
+        bsonType: 'object',
+        required: ['_id', 'id_format', 'mode', 'tanggal_match', 'status'],
+        additionalProperties: false,
+        properties: { _id: { bsonType: 'string' }, id_format: { bsonType: 'string' }, mode: { enum: ['Live', 'Replay'] } },
+      },
+    }],
+  };
+  let collModDipanggil = 0, indexDipanggil = 0;
+  const mockDb = {
+    listCollections: () => ({ toArray: async () => [{ options: { validator: val } }] }),
+    command: async (cmd) => { if (cmd.collMod === 'match') collModDipanggil += 1; },
+    collection: () => ({ createIndex: async () => { indexDipanggil += 1; } }),
+  };
+
+  await pastikanSkemaBo(mockDb);
+  assert.equal(collModDipanggil, 1);
+  assert.equal(indexDipanggil, 1);
+  const s = val.$and[0].$jsonSchema;
+  assert.deepEqual(s.required, ['_id', 'id_format', 'tanggal_match', 'status']);
+  assert.ok(s.properties.id_seri);
+  assert.ok(s.properties.bo);
+  assert.deepEqual(s.properties.nama_match, { bsonType: 'string', minLength: 1, maxLength: 80 });
+
+  // Idempoten: pemanggilan kedua tidak menjalankan collMod ulang
+  await pastikanSkemaBo(mockDb);
+  assert.equal(collModDipanggil, 1);
 });

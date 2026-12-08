@@ -259,6 +259,23 @@ async function ubahPengguna(pelaku, id, body) {
   return publik(await c('pengguna').findOne({ _id: id }));
 }
 
+async function hapusPengguna(pelaku, id) {
+  const u = await c('pengguna').findOne({ _id: id });
+  if (!u) throw new AppError(404, 'Pengguna tidak ditemukan.');
+  if (u._id === pelaku._id) throw new AppError(409, 'Anda tidak bisa menghapus akun Anda sendiri.');
+  if (u.peran === 'admin' && u.aktif !== false && (await c('pengguna').countDocuments({ peran: 'admin', aktif: { $ne: false } })) <= 1) {
+    throw new AppError(409, 'Harus ada minimal satu admin aktif.');
+  }
+  for (const col of ['tim_master', 'turnamen', 'match']) {
+    if (await c(col).countDocuments({ id_pemilik: id }, { limit: 1 })) {
+      throw new AppError(409, 'Akun tidak bisa dihapus karena masih memiliki data tim, turnamen, atau match. Nonaktifkan akun saja.');
+    }
+  }
+  await c('sesi').deleteMany({ id_pengguna: id });
+  await c('pengguna').deleteOne({ _id: id });
+  return { dihapus: true };
+}
+
 // ---------------------------------------------------------------------
 // Cookie dan middleware (tanpa ketergantungan pada Express, supaya mudah diuji)
 // ---------------------------------------------------------------------
@@ -309,6 +326,6 @@ function periksaAsal(req, res, next) {
 module.exports = {
   init, aturJam, resetPercobaan, PERAN, COOKIE, SESI_MS, GAGAL_MAKS,
   hashSandi, periksaSandi, usernameValid, sandiValid,
-  status, setupAdmin, daftarAkun, login, sesiDari, logout, gantiSandi, daftarPengguna, buatPengguna, ubahPengguna,
+  status, setupAdmin, daftarAkun, login, sesiDari, logout, gantiSandi, daftarPengguna, buatPengguna, ubahPengguna, hapusPengguna,
   bacaCookie, cookieMasuk, cookieHapus, tokenDari, wajibMasuk, wajibAdmin, wajibAnalis, periksaAsal,
 };

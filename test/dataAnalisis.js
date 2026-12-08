@@ -38,7 +38,7 @@ function isiDb() {
   taruh('turnamen', [{ _id: 'TRN001', nama_turnamen: 'Liga Uji', aktif: true }]);
 
   const m = (id, hari, status, pemenang, id_turnamen, tahap) => Object.assign(
-    { _id: id, id_format: 'F01', mode: 'Live', tanggal_match: tgl(hari), status }, pemenang ? { pemenang } : {}, id_turnamen ? { id_turnamen } : {}, tahap ? { tahap } : {});
+    { _id: id, id_format: 'F01', tanggal_match: tgl(hari), status }, pemenang ? { pemenang } : {}, id_turnamen ? { id_turnamen } : {}, tahap ? { tahap } : {});
   taruh('match', [
     m('M001', '01', 'Selesai', 'BLUE', 'TRN001', 'Group Stage'),
     m('M002', '02', 'Selesai', 'RED', 'TRN001', 'Group Stage'),

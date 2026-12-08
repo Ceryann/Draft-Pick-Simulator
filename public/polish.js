@@ -19,7 +19,7 @@
     // Jumlah tim hanya dibutuhkan untuk menandai langkah awal, jadi hanya diambil saat belum ada match.
     const tim = kosong ? await api('/api/tim').catch(() => []) : [];
     const timAktif = tim.filter((t) => t.aktif !== false).length;
-    const namaMatch = (m) => m.tim.map((t) => t.nama).join(' vs ');
+    const namaMatch = (m) => m.nama_match || m.tim.map((t) => t.nama).join(' vs ');
 
     const statistik = [
       ['Match selesai', ring.total_match], ['Total ban', ring.total_ban],
@@ -30,7 +30,7 @@
         href: '#/tim', judul: 'Buat tim dan isi roster', selesai: timAktif >= 2,
         ket: timAktif >= 2 ? timAktif + ' tim aktif sudah siap.' : 'Dibutuhkan minimal dua tim aktif. Roster bisa ditempel sekaligus dari spreadsheet.',
       },
-      { href: '#/setup', judul: 'Buat match pertama', ket: 'Pilih mode Live atau Replay, format, lalu tim Blue dan Red.' },
+      { href: '#/setup', judul: 'Buat match pertama', ket: 'Pilih format, tim Blue dan Red, lalu beri nama match atau turnamen bila perlu.' },
       { href: '#/riwayat', judul: 'Lengkapi pick dan catat pemenang', ket: 'Pemain, lane, spell, dan emblem boleh menyusul setelah draft selesai.' },
     ];
     const sekarang = langkah.findIndex((l) => !l.selesai);
@@ -39,7 +39,7 @@
       <div class="row g-4 align-items-center beranda-hero">
         <div class="col-lg-7">
           <h1 class="judul-utama">Catat dan analisis draft pick turnamen Mobile Legends.</h1>
-          <p class="beranda-lead">Siapkan tim dan roster sekali, lalu pakai di setiap match. Draft <b>Live</b> cukup memilih hero, detail pick bisa dilengkapi belakangan. Draft <b>Replay</b> mencatat pertandingan yang sudah lewat.</p>
+          <p class="beranda-lead">Siapkan tim dan roster sekali, lalu pakai di setiap match. Pilih hero lalu lengkapi detail pemain, lane, spell, emblem, dan skin langsung saat draft maupun belakangan.</p>
           <div class="beranda-aksi">
             <a class="btn btn-info" href="#/setup">Match Baru</a>
             <a class="btn btn-outline-secondary" href="#/tim">Tim &amp; Roster</a>

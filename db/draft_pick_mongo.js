@@ -251,15 +251,17 @@ buatKoleksi(
     id_format: str,
     id_pemilik: str, // pengguna pemilik (tahap 5); sama dengan pemilik kedua tim di dalamnya
     id_turnamen: str,
+    nama_match: strNama(80), // nama match opsional, mis. "Sparing SMA 1 Vs SMA 2"
+    id_seri: str, // pengelompok game dalam satu seri BO3/BO5/BO7
+    bo: { enum: [1, 3, 5, 7] }, // Best Of (1, 3, 5, 7); tidak dipakai untuk Ranked
     tahap: strNama(40), // mis. "Playoff"
     game_ke: { bsonType: "number", minimum: 1 }, // game ke-berapa dalam satu seri (Bo3, Bo5, ...)
-    mode: { enum: ["Live", "Replay"] }, // Live = dicatat saat berlangsung; Replay = dari VOD/replay
     tanggal_match: { bsonType: "date" },
     status: { enum: ["Terjadwal", "Berlangsung", "Selesai"] },
     pemenang: { enum: SISI },
     durasi_draft_detik: num0,
   },
-  ["id_format", "mode", "tanggal_match", "status"],
+  ["id_format", "tanggal_match", "status"],
   // Pemenang hanya boleh ada jika match sudah Selesai
   [{ $or: [{ pemenang: { $exists: false } }, { status: "Selesai" }] }]
 );
@@ -293,7 +295,7 @@ buatKoleksi(
   ["id_match", "id_team", "turn_number", "tipe_aksi", "status", "waktu_aksi"],
   [
     // Timeout: tanpa hero. Selesai: wajib hero. Pemain, lane, skin, spell, dan emblem pada PICK
-    // boleh menyusul: saat live, analis lebih dulu mencatat hero dan melengkapinya setelah draft.
+    // boleh diisi langsung atau dilengkapi setelah draft selesai.
     {
       $or: [
         { status: "Timeout", id_hero: { $exists: false } },
@@ -361,6 +363,7 @@ D.match.createIndex(
   { id_turnamen: 1, tahap: 1, game_ke: 1 },
   { name: "idx_match_turnamen", partialFilterExpression: { id_turnamen: { $type: "string" } } }
 );
+D.match.createIndex({ id_seri: 1, game_ke: 1 }, { name: "idx_match_seri", partialFilterExpression: { id_seri: { $type: "string" } } });
 D.team.createIndex({ id_match: 1, warna_aksi: 1 }, { unique: true, name: "uq_match_sisi" });
 D.team.createIndex(
   { id_tim_master: 1 },

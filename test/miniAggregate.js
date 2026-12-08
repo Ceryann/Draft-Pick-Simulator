@@ -1,9 +1,9 @@
 'use strict';
 /*
  * Evaluator aggregation pipeline tiruan, hanya untuk tes (bukan pengganti MongoDB).
- * Mendukung tahap: $match $lookup $unwind $addFields $project $group $sort $limit $skip $facet.
- * Mendukung ekspresi: "$path", $eq $ne $gt $and $or $cond $ifNull $in $add $divide $multiply $round $size $first.
- * Akumulator $group: $sum dan $first. Tahap atau operator lain melempar galat, jadi pipeline yang memakai
+ * Mendukung tahap: $match $lookup $unwind $addFields $project $group $sort $limit $skip $facet $count.
+ * Mendukung ekspresi: "$path", $eq $ne $gt $and $or $cond $ifNull $in $add $divide $multiply $round $size $first $map.
+ * Akumulator $group: $sum, $first, $max, dan $min. Tahap atau operator lain melempar galat, jadi pipeline yang memakai
  * fitur di luar daftar ini tidak lolos diam-diam.
  */
 
@@ -14,7 +14,10 @@ const adaOperator = (v) => v && typeof v === 'object' && !(v instanceof Date) &&
 
 // ---------------- Ekspresi ----------------
 function ekspresi(e, doc) {
-  if (typeof e === 'string') return e.startsWith('$') ? ambilPath(doc, e.slice(1)) : e;
+  if (typeof e === 'string') {
+    if (e.startsWith('$$')) return ambilPath(doc, e.slice(2));
+    return e.startsWith('$') ? ambilPath(doc, e.slice(1)) : e;
+  }
   if (Array.isArray(e)) return e.map((x) => ekspresi(x, doc));
   if (!e || typeof e !== 'object' || e instanceof Date) return e;
   const kunci = Object.keys(e);
@@ -39,6 +42,10 @@ function ekspresi(e, doc) {
       case '$round': { const [x, n = 0] = arg(); const f = 10 ** n; return Math.round(x * f) / f; }
       case '$size': return arg()[0].length;
       case '$first': { const [x] = arg(); return Array.isArray(x) ? x[0] : x; }
+      case '$map': {
+        const arr = ekspresi(a.input, doc) || [], namaVar = a.as || 'this';
+        return arr.map((item) => ekspresi(a.in, Object.assign({}, doc, { [namaVar]: item })));
+      }
       default: throw new Error('Ekspresi tiruan belum didukung: ' + op);
     }
   }
@@ -129,7 +136,10 @@ function jalankan(masuk, pipa, sumber) {
           Object.entries(akum).forEach(([n, spes]) => {
             const op = Object.keys(spes)[0], v = ekspresi(spes[op], d);
             if (op === '$sum') g[n] = (g[n] || 0) + (typeof v === 'number' ? v : 0);
-            else if (op === '$first') { if (!g._sudah[n]) { g._sudah[n] = true; atur(g, n, v); } } else throw new Error('Akumulator tiruan belum didukung: ' + op);
+            else if (op === '$first') { if (!g._sudah[n]) { g._sudah[n] = true; atur(g, n, v); } }
+            else if (op === '$max') { if (!g._sudah[n] || banding(v, g[n]) > 0) { g._sudah[n] = true; atur(g, n, v); } }
+            else if (op === '$min') { if (!g._sudah[n] || banding(v, g[n]) < 0) { g._sudah[n] = true; atur(g, n, v); } }
+            else throw new Error('Akumulator tiruan belum didukung: ' + op);
           });
         });
         hasil = [...grup.values()].map(({ _sudah, ...g }) => g); // eslint-disable-line no-unused-vars
@@ -145,6 +155,7 @@ function jalankan(masuk, pipa, sumber) {
       }
       case '$limit': hasil = hasil.slice(0, p); break;
       case '$skip': hasil = hasil.slice(p); break;
+      case '$count': hasil = hasil.length ? [{ [p]: hasil.length }] : []; break;
       case '$facet': {
         const o = {};
         Object.entries(p).forEach(([n, sub]) => { o[n] = jalankan(hasil, sub, sumber); });

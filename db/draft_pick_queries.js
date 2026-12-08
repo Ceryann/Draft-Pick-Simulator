@@ -89,7 +89,7 @@ function lakukanAksi(idMatch, a) {
     status: a.timeout ? "Timeout" : "Selesai",
     waktu_aksi: new Date(),
   };
-  if (m.mode !== "Replay") doc.durasi_detik = a.durasi_detik || 0; // replay tidak punya timer
+  if (a.durasi_detik !== undefined) doc.durasi_detik = a.durasi_detik;
   if (!a.timeout) {
     doc.id_hero = a.id_hero;
     if (langkah.tipe === "PICK") {
@@ -115,17 +115,14 @@ function batalkanAksiTerakhir(idMatch) {
   return terakhir;
 }
 
-// Tutup match: hitung durasi_draft dengan $group (hanya match Live), isi pemenang bila dicatat
+// Tutup match: hitung durasi_draft dengan $group bila ada durasi langkah, isi pemenang bila dicatat
 function tutupMatch(idMatch, pemenang) {
-  const m = D.match.findOne({ _id: idMatch });
   const set = { status: "Selesai" };
-  if (m && m.mode !== "Replay") {
-    const total = D.draft_action.aggregate([
-      { $match: { id_match: idMatch } },
-      { $group: { _id: null, detik: { $sum: "$durasi_detik" } } },
-    ]).toArray()[0];
-    set.durasi_draft_detik = total ? total.detik : 0;
-  }
+  const total = D.draft_action.aggregate([
+    { $match: { id_match: idMatch, durasi_detik: { $exists: true } } },
+    { $group: { _id: null, detik: { $sum: "$durasi_detik" }, n: { $sum: 1 } } },
+  ]).toArray()[0];
+  if (total && total.n > 0) set.durasi_draft_detik = total.detik;
   if (pemenang) set.pemenang = pemenang;
   return D.match.updateOne({ _id: idMatch }, { $set: set });
 }
