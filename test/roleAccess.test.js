@@ -24,7 +24,6 @@ function siapkanDb() {
   db.data.emblem = [{ _id: 'E01', nama_emblem: 'Common', atribut: [] }];
   db.data.hero = [1, 2, 3, 4].map((i) => ({ _id: 'H00' + i, nama_hero: 'Hero' + i, aktif: true }));
   db.data.hero_role = [];
-  db.data.hero_skin = [];
   db.data.draft_format = [{
     _id: 'F01',
     nama_format: 'Mini',
@@ -118,7 +117,6 @@ test('pemisahan peran HTTP: admin hanya kelola data master & pengguna, tidak bis
   // 2. Admin BOLEH mengelola data master dan pengguna
   assert.equal((await req(base, 'GET', '/api/pengguna', { cookie: adminCookie })).status, 200);
   assert.equal((await req(base, 'GET', '/api/heroes?semua=1', { cookie: adminCookie })).status, 200);
-  assert.equal((await req(base, 'GET', '/api/master/hero_skin', { cookie: adminCookie })).status, 200);
   const heroBaru = await req(base, 'POST', '/api/master/hero', {
     cookie: adminCookie,
     body: { nama_hero: 'HeroBaru', utama: 'R01' },
@@ -133,11 +131,6 @@ test('pemisahan peran HTTP: admin hanya kelola data master & pengguna, tidak bis
     body: { nama_spell: 'Flicker', cooldown_detik: 120, level_unlock: 21 },
   });
   assert.equal(spellBaru.status, 201);
-  const skinBaru = await req(base, 'POST', '/api/master/hero_skin', {
-    cookie: adminCookie,
-    body: { id_hero: heroBaru.data._id, nama_skin: 'Epic Test', tier: 'Epic' },
-  });
-  assert.equal(skinBaru.status, 201);
 
   // 3. Analis BOLEH membuat tim, turnamen, dan menjalankan simulasi + rekap match
   const tBlue = await req(base, 'POST', '/api/tim', { cookie: analisCookie, body: { nama_tim: 'ONIC' } });
@@ -203,9 +196,6 @@ test('pemisahan peran HTTP: admin hanya kelola data master & pengguna, tidak bis
     ['GET', '/api/players/' + idPemain],
     ['PUT', '/api/players/' + idPemain, { nickname: 'Ubah' }],
     ['DELETE', '/api/players/' + idPemain],
-    ['GET', '/api/players/' + idPemain + '/skins'],
-    ['POST', '/api/players/' + idPemain + '/skins', { id_skin: skinBaru.data._id }],
-    ['DELETE', '/api/players/' + idPemain + '/skins/' + skinBaru.data._id],
     ['GET', '/api/matches'],
     ['POST', '/api/matches', { id_format: 'F01', id_tim_biru: tBlue.data._id, id_tim_merah: tRed.data._id }],
     ['GET', '/api/matches/' + idMatch],

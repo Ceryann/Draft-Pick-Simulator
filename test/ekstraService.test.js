@@ -73,22 +73,3 @@ test('setPemenang: nilai sama tidak mengubah apa pun; validasi dan status ditola
   await galat(ekstra.setPemenang('M002', 'BLUE'), 409, /setelah match ditutup/);
   await galat(ekstra.setPemenang('M999', 'BLUE'), 404);
 });
-
-test('tambahSkin: membuat skin, id berurutan, nama kembar per hero ditolak tanpa membedakan huruf', async () => {
-  const db = siapkan('BLUE');
-  db.data.hero_skin = [{ _id: 'SK0001', id_hero: 'H1', nama_skin: 'Epic', tier: 'Epic' }];
-  const s = await ekstra.tambahSkin({ id_hero: 'H1', nama_skin: '  Neon   Strike ', tier: 'Legend', harga_diamond: '799' });
-  assert.deepEqual([s._id, s.nama_skin, s.tier, s.harga_diamond], ['SK0002', 'Neon Strike', 'Legend', 799]);
-  await galat(ekstra.tambahSkin({ id_hero: 'H1', nama_skin: 'neon strike', tier: 'Epic' }), 409, /sudah ada/);
-  assert.equal((await ekstra.tambahSkin({ id_hero: 'H2', nama_skin: 'neon strike', tier: 'Epic' }))._id, 'SK0003'); // hero lain boleh
-  assert.equal('harga_diamond' in (await ekstra.tambahSkin({ id_hero: 'H3', nama_skin: 'Polos', tier: 'Basic', harga_diamond: '' })), false);
-});
-
-test('tambahSkin: hero, nama, tier, dan harga divalidasi', async () => {
-  siapkan('BLUE');
-  await galat(ekstra.tambahSkin({ id_hero: 'H99', nama_skin: 'X', tier: 'Epic' }), 400, /hero/i);
-  await galat(ekstra.tambahSkin({ id_hero: 'H1', nama_skin: '  ', tier: 'Epic' }), 400, /wajib/);
-  await galat(ekstra.tambahSkin({ id_hero: 'H1', nama_skin: 'X'.repeat(61), tier: 'Epic' }), 400, /maksimal 60/);
-  await galat(ekstra.tambahSkin({ id_hero: 'H1', nama_skin: 'X', tier: 'Mitos' }), 400, /Tier/);
-  await galat(ekstra.tambahSkin({ id_hero: 'H1', nama_skin: 'X', tier: 'Epic', harga_diamond: '-5' }), 400, /diamond/);
-});

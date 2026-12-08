@@ -6,7 +6,7 @@
  *   mongosh "mongodb://127.0.0.1:27017" --file db/draft_pick_mongo.js
  *
  * Skrip ini bisa dijalankan ulang dari nol: semua koleksi dan view dihapus lalu dibuat lagi.
- * Isinya: 19 koleksi, validator $jsonSchema, unique index, 3 view, dan data master.
+ * Isinya: 17 koleksi, validator $jsonSchema, unique index, 3 view, dan data master.
  *
  * Catatan sumber data:
  * - Hero (133 hero sampai Hirara, Juni 2026) dan role Utama/Sekunder diambil dari daftar hero
@@ -14,12 +14,11 @@
  *   mobilelegends.com/hero dirender lewat JavaScript sehingga tidak bisa dibaca otomatis.
  *   Role bisa sedikit berbeda dengan tampilan di dalam game; koreksi lewat halaman Admin.
  * - Battle Spell (12) dan Emblem (7 set) mengikuti data game (mlbbhub.com, patch 2.1.90).
- * - harga_bp dan harga_diamond sengaja TIDAK diisi karena tidak ada sumber yang konsisten.
- *   Kedua field bersifat opsional; isi lewat halaman Admin bila diperlukan.
- * - Skin: hanya 5 skin Legend yang terverifikasi. Tambahkan skin lain lewat API /api/master/hero_skin.
- * - Hanya DATA MASTER yang di-seed (server, role, hero, hero_role, hero_skin, spell, emblem,
+ * - harga_bp sengaja TIDAK diisi karena tidak ada sumber yang konsisten.
+ *   Field ini bersifat opsional; isi lewat halaman Admin bila diperlukan.
+ * - Hanya DATA MASTER yang di-seed (server, role, hero, hero_role, spell, emblem,
  *   draft_format). Data transaksi (turnamen, tim_master, player, player_backup, player_hero_stat,
- *   punya_skin, match, team, draft_action) dibiarkan kosong; strukturnya tetap dibuat lengkap dengan
+ *   match, team, draft_action) dibiarkan kosong; strukturnya tetap dibuat lengkap dengan
  *   validator dan index. turnamen, tim_master, dan player (roster) diisi lewat halaman Tim & Roster.
  *   Untuk mengosongkan database yang sudah terisi tanpa menyentuh data master: npm run bersihkan.
  * - Urutan ban/pick TIDAK ditulis di kode aplikasi. Setiap format pertandingan
@@ -36,8 +35,8 @@ const D = db.getSiblingDB(NAMA_DB);
 // =====================================================================
 ["v_draft_board", "v_hero_stats", "v_match_lengkap"].forEach((n) => D.getCollection(n).drop());
 [
-  "draft_action", "team", "match", "draft_format", "punya_skin", "player_hero_stat",
-  "player_backup", "player", "tim_master", "turnamen", "hero_skin", "hero_role", "hero", "role",
+  "draft_action", "team", "match", "draft_format", "player_hero_stat",
+  "player_backup", "player", "tim_master", "turnamen", "hero_role", "hero", "role",
   "server", "spell", "emblem", "sesi", "pengguna",
 ].forEach((n) => D.getCollection(n).drop());
 
@@ -70,7 +69,7 @@ function buatKoleksi(nama, properties, required, cek) {
 }
 
 // =====================================================================
-// 2. KOLEKSI + VALIDATOR (19 koleksi)
+// 2. KOLEKSI + VALIDATOR (17 koleksi)
 // =====================================================================
 // Tahap 5: akun dan sesi login. sandi_hash = hash scrypt (bukan sandi asli). sesi._id = SHA-256 dari token
 // di cookie, jadi isi koleksi ini tidak bisa dipakai untuk membajak sesi.
@@ -108,18 +107,6 @@ buatKoleksi(
   "hero_role",
   { id_hero: str, id_role: str, jenis_role: { enum: ["Utama", "Sekunder"] } },
   ["id_hero", "id_role", "jenis_role"]
-);
-
-// harga_diamond opsional
-buatKoleksi(
-  "hero_skin",
-  {
-    id_hero: str,
-    nama_skin: str,
-    tier: { enum: ["Basic", "Elite", "Epic", "Special", "Legend", "Collector"] },
-    harga_diamond: num0,
-  },
-  ["id_hero", "nama_skin", "tier"]
 );
 
 // Battle Spell (dipilih pemain sebelum match, satu per pemain)
@@ -211,8 +198,6 @@ buatKoleksi(
   [{ $expr: { $lte: ["$total_menang", "$total_match_hero"] } }]
 );
 
-buatKoleksi("punya_skin", { id_player: str, id_skin: str }, ["id_player", "id_skin"]);
-
 buatKoleksi(
   "draft_format",
   {
@@ -285,7 +270,6 @@ buatKoleksi(
     status: { enum: ["Selesai", "Timeout"] },
     id_hero: str,
     id_player: str,
-    id_skin: str,
     id_spell: str,
     id_emblem: str,
     lane: { enum: LANES },
@@ -294,7 +278,7 @@ buatKoleksi(
   },
   ["id_match", "id_team", "turn_number", "tipe_aksi", "status", "waktu_aksi"],
   [
-    // Timeout: tanpa hero. Selesai: wajib hero. Pemain, lane, skin, spell, dan emblem pada PICK
+    // Timeout: tanpa hero. Selesai: wajib hero. Pemain, lane, spell, dan emblem pada PICK
     // boleh diisi langsung atau dilengkapi setelah draft selesai.
     {
       $or: [
@@ -302,18 +286,16 @@ buatKoleksi(
         { status: "Selesai", id_hero: { $exists: true } },
       ],
     },
-    // Pemain, lane, skin, battle spell, dan emblem hanya untuk PICK
+    // Pemain, lane, battle spell, dan emblem hanya untuk PICK
     {
       $or: [
         {
           id_player: { $exists: false }, lane: { $exists: false },
-          id_skin: { $exists: false }, id_spell: { $exists: false }, id_emblem: { $exists: false },
+          id_spell: { $exists: false }, id_emblem: { $exists: false },
         },
         { tipe_aksi: "PICK" },
       ],
     },
-    // Skin adalah milik pemain, jadi skin hanya boleh diisi bila pemainnya sudah diisi
-    { $or: [{ id_skin: { $exists: false } }, { id_player: { $exists: true } }] },
   ]
 );
 
@@ -333,7 +315,6 @@ D.hero_role.createIndex(
   { id_hero: 1 },
   { unique: true, name: "uq_hero_role_utama", partialFilterExpression: { jenis_role: "Utama" } }
 );
-D.hero_skin.createIndex({ id_hero: 1 }, { name: "idx_skin_hero" });
 
 // Tahap 5: nama turnamen dan tim unik PER PEMILIK, jadi dua analis boleh sama-sama punya "ONIC".
 // Indeks gabungan ini juga mempercepat daftar tim dan turnamen milik satu pengguna (awalan id_pemilik).
@@ -354,7 +335,6 @@ D.player.createIndex(
   }
 );
 D.player_hero_stat.createIndex({ id_hero: 1, id_player: 1 }, { unique: true, name: "uq_stat_hero_player" });
-D.punya_skin.createIndex({ id_player: 1, id_skin: 1 }, { unique: true, name: "uq_punya_skin" });
 
 D.match.createIndex({ id_format: 1 }, { name: "idx_match_format" });
 D.match.createIndex({ tanggal_match: -1 }, { name: "idx_match_tanggal" });
@@ -494,18 +474,7 @@ D.emblem.insertMany(EMBLEM.map((e, i) => ({
   atribut: e[1].map((a) => ({ nama: a[0], nilai: a[1], persen: !!a[2] })),
 })));
 
-// 4.4 Skin: hanya 5 skin Legend yang terverifikasi (daftar skin Legend oneesports.gg).
-// Daftar skin lengkap tidak tersedia dari sumber yang bisa dibaca otomatis; tambahkan lewat Admin/API.
-const SKIN_LEGEND = [
-  ["Conqueror Gord", "Gord"], ["Obsidian Blade Alucard", "Alucard"], ["Cosmic Gleam Gusion", "Gusion"],
-  ["Infernal Blaze Valir", "Valir"], ["King of Hell Franco", "Franco"],
-];
-const skins = SKIN_LEGEND.map(([nama, hero], k) => ({
-  _id: "SK" + pad(k + 1, 4), id_hero: idHero(hero), nama_skin: nama, tier: "Legend",
-}));
-D.hero_skin.insertMany(skins);
-
-// 4.5 Pemain, player_backup, player_hero_stat, dan punya_skin sengaja dikosongkan (data transaksi).
+// 4.4 Pemain, player_backup, dan player_hero_stat sengaja dikosongkan (data transaksi).
 
 // 4.7 Format pertandingan: urutan langkah disimpan sebagai data
 function susun(...fase) {
@@ -552,30 +521,28 @@ const FORMAT = [
 }));
 D.draft_format.insertMany(FORMAT);
 
-// 4.8 Data transaksi (pemain, tim, match, langkah draft, statistik, kepemilikan skin)
+// 4.6 Data transaksi (pemain, tim, match, langkah draft, statistik)
 // sengaja TIDAK di-seed: database dimulai bersih dan terisi dari pemakaian aplikasi.
 
 // =====================================================================
 // 5. VIEW
 // =====================================================================
-// D1. Papan draft: tiap langkah beserta nama hero, tim, pemain, skin, spell, dan emblem (pengganti JOIN)
+// D1. Papan draft: tiap langkah beserta nama hero, tim, pemain, spell, dan emblem (pengganti JOIN)
 D.createView("v_draft_board", "draft_action", [
   { $sort: { id_match: 1, turn_number: 1 } },
   { $lookup: { from: "hero", localField: "id_hero", foreignField: "_id", as: "h" } },
   { $lookup: { from: "team", localField: "id_team", foreignField: "_id", as: "t" } },
   { $lookup: { from: "player", localField: "id_player", foreignField: "_id", as: "p" } },
-  { $lookup: { from: "hero_skin", localField: "id_skin", foreignField: "_id", as: "s" } },
   { $lookup: { from: "spell", localField: "id_spell", foreignField: "_id", as: "sp" } },
   { $lookup: { from: "emblem", localField: "id_emblem", foreignField: "_id", as: "em" } },
   {
     $project: {
       id_match: 1, turn_number: 1, tipe_aksi: 1, status: 1, lane: 1, durasi_detik: 1,
-      id_hero: 1, id_player: 1, id_skin: 1, id_spell: 1, id_emblem: 1,
+      id_hero: 1, id_player: 1, id_spell: 1, id_emblem: 1,
       hero: { $first: "$h.nama_hero" },
       tim: { $first: "$t.nama_tim" },
       sisi: { $first: "$t.warna_aksi" },
       pemain: { $first: "$p.nickname" },
-      skin: { $first: "$s.nama_skin" },
       spell: { $first: "$sp.nama_spell" },
       emblem: { $first: "$em.nama_emblem" },
     },
@@ -641,8 +608,8 @@ D.createView("v_match_lengkap", "match", [
 // =====================================================================
 print("Selesai. Isi database " + NAMA_DB + ":");
 [
-  "pengguna", "sesi", "server", "role", "hero", "hero_role", "hero_skin", "spell", "emblem", "turnamen", "tim_master",
-  "player", "player_backup", "player_hero_stat", "punya_skin", "draft_format", "match", "team", "draft_action",
+  "pengguna", "sesi", "server", "role", "hero", "hero_role", "spell", "emblem", "turnamen", "tim_master",
+  "player", "player_backup", "player_hero_stat", "draft_format", "match", "team", "draft_action",
 ].forEach((n) => print("  " + n.padEnd(18) + D.getCollection(n).countDocuments()));
 print("View: v_draft_board, v_hero_stats, v_match_lengkap");
 print("Data transaksi (turnamen, tim, player, match, dst.) dan akun pengguna kosong. Berikutnya: npm start,");

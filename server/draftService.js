@@ -3,18 +3,18 @@
  * Logika draft di sisi backend.
  * Backend sengaja tipis: urutan langkah dibaca dari draft_format, dan aturan hero/giliran ganda
  * ditegakkan oleh unique index (uq_match_hero, uq_match_turn) serta validator di MongoDB.
- * Pemeriksaan di file ini hanya untuk pesan galat yang ramah dan aturan tambahan (pemain/lane/skin/spell/emblem).
+ * Pemeriksaan di file ini hanya untuk pesan galat yang ramah dan aturan tambahan (pemain/lane/spell/emblem).
  *
  * Dua mode pencatatan digabung menjadi satu alur terpadu: match dapat langsung dimulai
  * atau dijadwalkan (status Terjadwal), dengan tanggal pertandingan opsional (bawaan hari ini).
- * Timer dan durasi giliran opsional, serta detail pick (pemain, lane, skin, spell, emblem)
+ * Timer dan durasi giliran opsional, serta detail pick (pemain, lane, spell, emblem)
  * boleh diisi langsung saat draft maupun dilengkapi setelah draft selesai.
  */
 
 const LANES = ['EXP Lane', 'Jungle', 'Mid Lane', 'Gold Lane', 'Roam'];
 const SISI = ['BLUE', 'RED'];
 const BO_PILIHAN = [1, 3, 5, 7];
-const DETAIL_PICK = ['id_player', 'lane', 'id_skin', 'id_spell', 'id_emblem'];
+const DETAIL_PICK = ['id_player', 'lane', 'id_spell', 'id_emblem'];
 
 class AppError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -365,7 +365,7 @@ async function getState(idMatch) {
 }
 
 // ---------------------------------------------------------------------
-// Detail pick: pemain, lane, skin, battle spell, emblem
+// Detail pick: pemain, lane, battle spell, emblem
 // ---------------------------------------------------------------------
 // `nilai` adalah nilai akhir yang diinginkan (kosong = tidak diisi). `kecuali` = nomor giliran yang
 // sedang diubah (tidak dihitung sebagai pemakaian ganda). `sebelumnya` = isi langkah itu sekarang.
@@ -388,14 +388,6 @@ async function periksaDetail(st, sisi, hero, nilai, kecuali, sebelumnya) {
     if (!LANES.includes(nilai.lane)) throw new AppError(400, 'Lane tidak dikenal.');
     if (pickLain.some((a) => a.sisi === sisi && a.lane === nilai.lane)) throw new AppError(409, nilai.lane + ' sudah dipakai tim ' + sisi + '.');
     hasil.lane = nilai.lane;
-  }
-
-  if (isi(nilai.id_skin)) {
-    if (!pemain) throw new AppError(422, 'Pilih pemain dulu sebelum memilih skin.');
-    const skin = await c('hero_skin').findOne({ _id: nilai.id_skin });
-    if (!skin || skin.id_hero !== hero) throw new AppError(422, 'Skin tidak cocok dengan hero yang dipilih.');
-    if (!await c('punya_skin').findOne({ id_player: pemain._id, id_skin: skin._id })) throw new AppError(422, pemain.nickname + ' belum memiliki skin tersebut.');
-    hasil.id_skin = skin._id;
   }
 
   // Battle setup: spell dan emblem opsional, tetapi kalau diisi harus ada di koleksinya.
@@ -451,7 +443,7 @@ async function lakukanAksi(idMatch, body) {
   return getState(idMatch);
 }
 
-// Koreksi satu langkah: ganti hero, atau lengkapi/ubah pemain, lane, skin, spell, dan emblem.
+// Koreksi satu langkah: ganti hero, atau lengkapi/ubah pemain, lane, spell, dan emblem.
 // Selama match berlangsung semua langkah boleh dikoreksi. Setelah ditutup hanya detail pick,
 // karena hero menentukan statistik. Nilai kosong ('' atau null) menghapus isian.
 async function ubahAksi(idMatch, turn, body) {
@@ -480,7 +472,6 @@ async function ubahAksi(idMatch, turn, body) {
   if (a.tipe_aksi === 'PICK') {
     const nilai = {};
     DETAIL_PICK.forEach((k) => { nilai[k] = body[k] !== undefined ? body[k] : a[k]; });
-    if (set.id_hero && body.id_skin === undefined) nilai.id_skin = null; // skin milik hero lama tidak ikut
     if (!heroAkhir) {
       if (DETAIL_PICK.some((k) => isi(nilai[k]))) throw new AppError(409, 'Isi hero dulu sebelum mengisi detail pick.');
     } else {

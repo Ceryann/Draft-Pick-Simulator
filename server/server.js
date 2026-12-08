@@ -26,12 +26,11 @@ const MASTER = {
   hero: { prefix: 'H', lebar: 3, field: ['nama_hero', 'harga_bp', 'aktif'], anak: [['draft_action', 'id_hero'], ['player_hero_stat', 'id_hero']] },
   role: { prefix: 'R', lebar: 2, field: ['nama_role'], anak: [['hero_role', 'id_role']] },
   server: { prefix: 'S', lebar: 2, field: ['nama_server'], anak: [['player', 'id_server']] },
-  hero_skin: { prefix: 'SK', lebar: 4, field: ['id_hero', 'nama_skin', 'tier', 'harga_diamond'], anak: [['punya_skin', 'id_skin'], ['draft_action', 'id_skin']] },
   spell: { prefix: 'SP', lebar: 2, field: ['nama_spell', 'cooldown_detik', 'level_unlock', 'deskripsi'], anak: [['draft_action', 'id_spell']] },
   emblem: { prefix: 'E', lebar: 2, field: ['nama_emblem'], anak: [['draft_action', 'id_emblem']] },
   draft_format: { prefix: 'F', lebar: 2, field: ['aktif'], anak: [['match', 'id_format']] },
 };
-const ANGKA = ['harga_bp', 'harga_diamond', 'cooldown_detik', 'level_unlock'];
+const ANGKA = ['harga_bp', 'cooldown_detik', 'level_unlock'];
 
 function ambilField(cfg, body) {
   const out = {};
@@ -142,16 +141,6 @@ function buatApp(db, { secure = SECURE, trustProxy = process.env.TRUST_PROXY ===
   }));
 
   // ---------------- Admin: CRUD data master ----------------
-  app.get('/api/master/hero_skin', h(async (req, res) => {
-    const f = req.query.id_hero ? { id_hero: req.query.id_hero } : {};
-    res.json(await c('hero_skin').aggregate([
-      { $match: f },
-      { $lookup: { from: 'hero', localField: 'id_hero', foreignField: '_id', as: 'h' } },
-      { $addFields: { nama_hero: { $first: '$h.nama_hero' } } }, { $project: { h: 0 } },
-      { $sort: { nama_hero: 1, nama_skin: 1 } },
-    ]).toArray());
-  }));
-
   app.post('/api/master/:koleksi', wajibAdmin, h(async (req, res) => {
     const cfg = MASTER[req.params.koleksi];
     if (!cfg) throw new AppError(404, 'Koleksi tidak dikenal.');
@@ -188,12 +177,6 @@ function buatApp(db, { secure = SECURE, trustProxy = process.env.TRUST_PROXY ===
       }
     }
     if (nama === 'hero') {
-      const skinIds = (await c('hero_skin').find({ id_hero: id }).toArray()).map((s) => s._id);
-      if (skinIds.length && await c('punya_skin').countDocuments({ id_skin: { $in: skinIds } }, { limit: 1 })) {
-        await c('hero').updateOne({ _id: id }, { $set: { aktif: false } });
-        return res.json({ dinonaktifkan: true, pesan: 'Skin hero ini dimiliki pemain, jadi hero dinonaktifkan (tidak dihapus).' });
-      }
-      await c('hero_skin').deleteMany({ id_hero: id });
       await c('hero_role').deleteMany({ id_hero: id });
     }
     const r = await c(nama).deleteOne({ _id: id });
@@ -278,35 +261,14 @@ function buatApp(db, { secure = SECURE, trustProxy = process.env.TRUST_PROXY ===
       { $project: { s: 0, t: 0 } },
     ]).toArray())[0];
     if (!p) throw new AppError(404, 'Pemain tidak ditemukan.');
-    const skin = await c('punya_skin').aggregate([
-      { $match: { id_player: p._id } },
-      { $lookup: { from: 'hero_skin', localField: 'id_skin', foreignField: '_id', as: 'k' } }, { $unwind: '$k' },
-      { $lookup: { from: 'hero', localField: 'k.id_hero', foreignField: '_id', as: 'h' } },
-      { $project: { _id: 0, id_skin: '$k._id', nama_skin: '$k.nama_skin', tier: '$k.tier', hero: { $first: '$h.nama_hero' } } },
-      { $sort: { hero: 1 } },
-    ]).toArray();
     const stat = await c('player_hero_stat').aggregate([
       { $match: { id_player: p._id } },
       { $lookup: { from: 'hero', localField: 'id_hero', foreignField: '_id', as: 'h' } },
       { $addFields: { hero: { $first: '$h.nama_hero' }, win_rate: { $round: [{ $multiply: [{ $divide: ['$total_menang', '$total_match_hero'] }, 100] }, 1] } } },
       { $project: { h: 0 } }, { $sort: { mmr_hero: -1 } },
     ]).toArray();
-    res.json({ player: p, skin, stat });
+    res.json({ player: p, stat });
   }));
-
-  // F13: skin yang dimiliki pemain untuk satu hero
-  app.get('/api/players/:id/skins', cekPemain, h(async (req, res) => {
-    res.json(await c('punya_skin').aggregate([
-      { $match: { id_player: req.params.id } },
-      { $lookup: { from: 'hero_skin', localField: 'id_skin', foreignField: '_id', as: 'k' } }, { $unwind: '$k' },
-      { $match: req.query.id_hero ? { 'k.id_hero': req.query.id_hero } : {} },
-      { $project: { _id: '$k._id', nama_skin: '$k.nama_skin', tier: '$k.tier' } },
-    ]).toArray());
-  }));
-
-  // Beri dan cabut skin milik pemain (punya_skin)
-  app.post('/api/players/:id/skins', cekPemain, h(async (req, res) => res.status(201).json(await timSvc.tambahSkinPemain(req.params.id, req.body.id_skin))));
-  app.delete('/api/players/:id/skins/:idSkin', cekPemain, h(async (req, res) => res.json(await timSvc.cabutSkinPemain(req.params.id, req.params.idSkin))));
 
   // ---------------- Match dan draft ----------------
   // analis: pemilik = dirinya; admin: pemilik mengikuti tim yang dipilih (lihat buatMatch)

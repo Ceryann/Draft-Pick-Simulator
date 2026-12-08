@@ -34,16 +34,15 @@ const TANPA_MATCH = "(dilewati: belum ada data match. Buat satu match lewat apli
 
 // Pengganti FOREIGN KEY: MongoDB tidak memeriksa referensi, jadi kita periksa sendiri.
 const REFERENSI = [
-  ["draft_action", "id_skin", "hero_skin"], ["draft_action", "id_player", "player"],
+  ["draft_action", "id_player", "player"],
   ["draft_action", "id_hero", "hero"], ["draft_action", "id_match", "match"],
   ["draft_action", "id_team", "team"], ["draft_action", "id_spell", "spell"],
   ["draft_action", "id_emblem", "emblem"], ["hero_role", "id_hero", "hero"],
-  ["hero_role", "id_role", "role"], ["hero_skin", "id_hero", "hero"],
+  ["hero_role", "id_role", "role"],
   ["match", "id_format", "draft_format"], ["match", "id_turnamen", "turnamen"],
   ["player", "id_server", "server"], ["player", "id_tim", "tim_master"],
   ["team", "id_tim_master", "tim_master"], ["turnamen", "id_format", "draft_format"],
   ["player_hero_stat", "id_hero", "hero"], ["player_hero_stat", "id_player", "player"],
-  ["punya_skin", "id_player", "player"], ["punya_skin", "id_skin", "hero_skin"],
   ["team", "id_match", "match"],
 ];
 
@@ -96,7 +95,6 @@ function lakukanAksi(idMatch, a) {
       // Pemain dan lane boleh menyusul (diisi setelah draft selesai)
       if (a.id_player) doc.id_player = a.id_player;
       if (a.lane) doc.lane = a.lane;
-      if (a.id_skin) doc.id_skin = a.id_skin;
       if (a.id_spell) doc.id_spell = a.id_spell;
       if (a.id_emblem) doc.id_emblem = a.id_emblem;
     }
@@ -216,14 +214,12 @@ printjson(D.player_hero_stat.aggregate([
   { $sort: { win_rate: -1 } }, { $limit: 5 },
 ]).toArray());
 
-JUDUL("C4. Skin yang dimiliki tiap pemain: $lookup dua tingkat + $push");
-printjson(D.punya_skin.aggregate([
-  { $lookup: { from: "hero_skin", localField: "id_skin", foreignField: "_id", as: "s" } },
-  { $unwind: "$s" },
-  { $group: { _id: "$id_player", skin: { $push: "$s.nama_skin" }, jumlah: { $sum: 1 } } },
+JUDUL("C4. Rata-rata match per pemain: $lookup + $group");
+printjson(D.player_hero_stat.aggregate([
+  { $group: { _id: "$id_player", total_match: { $sum: "$total_match_hero" }, hero_dipakai: { $sum: 1 } } },
   { $lookup: { from: "player", localField: "_id", foreignField: "_id", as: "p" } },
-  { $project: { _id: 0, pemain: { $first: "$p.nickname" }, jumlah: 1, skin: 1 } },
-  { $sort: { jumlah: -1 } }, { $limit: 3 },
+  { $project: { _id: 0, pemain: { $first: "$p.nickname" }, total_match: 1, hero_dipakai: 1 } },
+  { $sort: { total_match: -1 } }, { $limit: 3 },
 ]).toArray());
 
 JUDUL("C5. Jumlah match dan rata-rata durasi draft per format: $group + $lookup");
@@ -350,13 +346,6 @@ try {
 } catch (e) {
   if (e.code === "LEWATI") print("Hero ganda: " + TANPA_MATCH);
   else print("Ditolak seperti yang diharapkan: kode " + e.code + " (" + (e.message.match(/index: (\w+)/) || [])[1] + ")");
-}
-try {
-  // Skin adalah milik pemain: PICK dengan skin tetapi tanpa pemain ditolak validator
-  D.draft_action.insertOne({ _id: "A99998", id_match: "M001", id_team: "T0001", turn_number: 98, tipe_aksi: "PICK", status: "Selesai", id_hero: "H020", id_skin: "SK001", waktu_aksi: new Date() });
-  print("TIDAK SEHARUSNYA SAMPAI SINI");
-} catch (e) {
-  print("PICK dengan skin tanpa pemain ditolak validator: kode " + e.code);
 }
 try {
   D.draft_action.insertOne({ _id: "A99997", id_match: "M001", id_team: "T0001", turn_number: 97, tipe_aksi: "BAN", status: "Selesai", id_hero: "H021", id_spell: "SP10", durasi_detik: 1, waktu_aksi: new Date() });

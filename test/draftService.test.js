@@ -11,7 +11,7 @@ const urutan = [
   { turn: 5, sisi: 'BLUE', tipe: 'PICK', fase: 'Pick' }, { turn: 6, sisi: 'RED', tipe: 'PICK', fase: 'Pick' },
 ];
 
-// Basis data kecil: 2 tim beranggota, 10 hero, 1 format, spell, emblem, dan satu skin milik Kairi.
+// Basis data kecil: 2 tim beranggota, 10 hero, 1 format, spell, dan emblem.
 async function siapkan() {
   const db = buatDb({
     unik: {
@@ -25,12 +25,10 @@ async function siapkan() {
   db.data.draft_format = [{ _id: 'F01', nama_format: 'Mini', aktif: true, durasi_giliran_detik: 30, urutan }, { _id: 'F02', nama_format: 'Lain', aktif: false, urutan }];
   db.data.spell = [{ _id: 'SP01', nama_spell: 'Retribution' }];
   db.data.emblem = [{ _id: 'EM01', nama_emblem: 'Assassin' }];
-  db.data.hero_skin = [{ _id: 'SK01', id_hero: 'H003', nama_skin: 'Epic' }];
   const a = await tim.buatTim({ nama_tim: 'ONIC' });
   const b = await tim.buatTim({ nama_tim: 'RRQ' });
   await tim.tempelPemain(a._id, 'Kairi, Jungle\nRexy\nDhika'); // P0001..P0003
   await tim.tempelPemain(b._id, 'Zoro\nLuffy');                // P0004, P0005
-  db.data.punya_skin = [{ _id: 'PS1', id_player: 'P0001', id_skin: 'SK01' }];
   return { db, a: a._id, b: b._id };
 }
 const galat = async (p, status, pola) => {
@@ -204,9 +202,9 @@ test('lakukanAksi: tanpa durasi, pick boleh langsung lengkap saat draft', async 
   const id = (await draft.buatMatch(dasar(s, { tanggal_match: '2026-11-20' }))).match._id;
   await draft.lakukanAksi(id, { turn: 1, id_hero: 'H001' });
   await draft.lakukanAksi(id, { turn: 2, id_hero: 'H002' });
-  const st = await draft.lakukanAksi(id, { turn: 3, id_hero: 'H003', id_player: 'P0001', lane: 'Jungle', id_skin: 'SK01', id_spell: 'SP01', id_emblem: 'EM01' });
+  const st = await draft.lakukanAksi(id, { turn: 3, id_hero: 'H003', id_player: 'P0001', lane: 'Jungle', id_spell: 'SP01', id_emblem: 'EM01' });
   assert.equal('durasi_detik' in st.aksi[0], false);
-  assert.deepEqual(['id_player', 'lane', 'id_skin', 'id_spell', 'id_emblem'].map((k) => st.aksi[2][k]), ['P0001', 'Jungle', 'SK01', 'SP01', 'EM01']);
+  assert.deepEqual(['id_player', 'lane', 'id_spell', 'id_emblem'].map((k) => st.aksi[2][k]), ['P0001', 'Jungle', 'SP01', 'EM01']);
   assert.equal(st.pick_belum_lengkap, 0);
 });
 
@@ -227,8 +225,6 @@ test('detail pick: pemain harus dari roster timnya, tidak ganda, lane tidak gand
   await galat(langkah(id, 3, 'H003', { id_player: 'P0004' }), 409, /bukan anggota roster ONIC/);
   await galat(langkah(id, 3, 'H003', { id_player: 'P9999' }), 400, /Pemain/);
   await galat(langkah(id, 3, 'H003', { lane: 'Top' }), 400, /Lane/);
-  await galat(langkah(id, 3, 'H003', { id_skin: 'SK01' }), 422, /Pilih pemain dulu/);
-  await galat(langkah(id, 3, 'H003', { id_player: 'P0002', id_skin: 'SK01' }), 422, /belum memiliki/);
   await galat(langkah(id, 3, 'H003', { id_spell: 'SP99' }), 422, /spell/);
   await langkah(id, 3, 'H003', { id_player: 'P0001', lane: 'Jungle' });
   await langkah(id, 4, 'H004', { id_player: 'P0004', lane: 'Jungle' }); // lane yang sama di sisi lain: boleh
@@ -251,11 +247,11 @@ test('ubahAksi: melengkapi pick setelah draft, kosongkan isian dengan nilai koso
   const s = await siapkan();
   const id = await drafCepat(s);
   assert.equal((await draft.getState(id)).pick_belum_lengkap, 4);
-  let st = await draft.ubahAksi(id, 3, { id_player: 'P0001', lane: 'Jungle', id_skin: 'SK01', id_spell: 'SP01', id_emblem: 'EM01' });
-  assert.deepEqual([st.aksi[2].pemain, st.aksi[2].lane, st.aksi[2].id_skin], ['Kairi', 'Jungle', 'SK01']);
+  let st = await draft.ubahAksi(id, 3, { id_player: 'P0001', lane: 'Jungle', id_spell: 'SP01', id_emblem: 'EM01' });
+  assert.deepEqual([st.aksi[2].pemain, st.aksi[2].lane, st.aksi[2].id_spell], ['Kairi', 'Jungle', 'SP01']);
   assert.equal(st.pick_belum_lengkap, 3);
-  st = await draft.ubahAksi(id, 3, { id_skin: '', id_spell: null });
-  assert.deepEqual([st.aksi[2].id_skin, st.aksi[2].id_spell, st.aksi[2].id_emblem, st.aksi[2].lane], [undefined, undefined, 'EM01', 'Jungle']);
+  st = await draft.ubahAksi(id, 3, { id_spell: null });
+  assert.deepEqual([st.aksi[2].id_spell, st.aksi[2].id_emblem, st.aksi[2].lane], [undefined, 'EM01', 'Jungle']);
   await galat(draft.ubahAksi(id, 5, { id_player: 'P0001' }), 409, /sudah memilih hero/);
   await galat(draft.ubahAksi(id, 5, { lane: 'Jungle' }), 409, /sudah dipakai/);
   await galat(draft.ubahAksi(id, 5, { id_player: 'P0004' }), 409, /bukan anggota roster/);
@@ -265,13 +261,13 @@ test('ubahAksi: melengkapi pick setelah draft, kosongkan isian dengan nilai koso
   assert.equal((await draft.ubahAksi(id, 3, { id_player: 'P0001', lane: 'Mid Lane' })).aksi[2].lane, 'Mid Lane');
 });
 
-test('ubahAksi: mengganti hero menghapus skin lama, hero ganda ditolak, ban tidak punya detail', async () => {
+test('ubahAksi: mengganti hero, hero ganda ditolak, ban tidak punya detail', async () => {
   const s = await siapkan();
   const id = (await draft.buatMatch(dasar(s, { tanggal_match: '2026-11-20' }))).match._id;
   await langkah(id, 1, 'H001'); await langkah(id, 2, 'H002');
-  await langkah(id, 3, 'H003', { id_player: 'P0001', id_skin: 'SK01', lane: 'Jungle' });
+  await langkah(id, 3, 'H003', { id_player: 'P0001', lane: 'Jungle' });
   const st = await draft.ubahAksi(id, 3, { id_hero: 'H009' });
-  assert.deepEqual([st.aksi[2].hero, st.aksi[2].id_skin, st.aksi[2].pemain], ['Hero9', undefined, 'Kairi']);
+  assert.deepEqual([st.aksi[2].hero, st.aksi[2].pemain], ['Hero9', 'Kairi']);
   await assert.rejects(draft.ubahAksi(id, 3, { id_hero: 'H001' }), (e) => e.code === 11000);
   await galat(draft.ubahAksi(id, 3, { id_hero: '' }), 400, /tidak boleh dikosongkan/);
   await galat(draft.ubahAksi(id, 3, { id_hero: 'H999' }), 400, /Hero/);
@@ -346,41 +342,6 @@ test('match ditutup tanpa pemenang: tidak ada statistik, melengkapi pick tidak m
   await draft.tutupMatch(id, null);
   await draft.ubahAksi(id, 4, { id_player: 'P0004' });
   assert.equal((s.db.data.player_hero_stat || []).length, 0);
-});
-
-// ---------------- Skin milik pemain (punya_skin) ----------------
-test('tambahSkinPemain dan cabutSkinPemain: pick dengan skin hanya lolos selama skin dimiliki (F13)', async () => {
-  const s = await siapkan();
-  const id = (await draft.buatMatch(dasar(s))).match._id;
-  await langkah(id, 1, 'H001'); await langkah(id, 2, 'H002');
-  await galat(langkah(id, 3, 'H003', { id_player: 'P0002', id_skin: 'SK01' }), 422, /belum memiliki/); // Rexy belum punya skin
-
-  const r = await tim.tambahSkinPemain('P0002', 'SK01');
-  assert.deepEqual([r.id_player, r.id_skin, r.nama_skin], ['P0002', 'SK01', 'Epic']);
-  assert.equal(s.db.data.punya_skin.filter((x) => x.id_player === 'P0002').length, 1);
-  const st = await langkah(id, 3, 'H003', { id_player: 'P0002', id_skin: 'SK01' });
-  assert.equal(st.aksi[2].id_skin, 'SK01');
-
-  await tim.cabutSkinPemain('P0002', 'SK01');
-  assert.equal(s.db.data.punya_skin.filter((x) => x.id_player === 'P0002').length, 0);
-  assert.equal(s.db.data.draft_action.find((a) => a.turn_number === 3).id_skin, 'SK01'); // draft lama tidak berubah
-});
-
-test('tambahSkinPemain: skin ganda 409, pemain atau skin tak dikenal 404, tanpa skin 400', async () => {
-  const s = await siapkan();
-  await galat(tim.tambahSkinPemain('P0001', 'SK01'), 409, /sudah memiliki skin Epic/); // Kairi sudah punya
-  await galat(tim.tambahSkinPemain('P9999', 'SK01'), 404, /Pemain/);
-  await galat(tim.tambahSkinPemain('P0002', 'SK99'), 404, /Skin/);
-  await galat(tim.tambahSkinPemain('P0002', ''), 400, /Pilih skin/);
-  await galat(tim.tambahSkinPemain('P0002', undefined), 400, /Pilih skin/);
-  assert.equal(s.db.data.punya_skin.length, 1);
-});
-
-test('cabutSkinPemain: skin yang tidak dimiliki 404; pemain tanpa skin lain bisa dihapus lagi', async () => {
-  const s = await siapkan();
-  await galat(tim.cabutSkinPemain('P0002', 'SK01'), 404, /tidak memiliki/);
-  await tim.cabutSkinPemain('P0001', 'SK01');
-  assert.deepEqual(await tim.hapusPemain('P0001'), { dihapus: true }); // tidak lagi "dipakai" setelah skin dicabut
 });
 
 // ---------------- Seri BO (BO1, BO3, BO5, BO7; kecuali Ranked) ----------------

@@ -1,7 +1,7 @@
 # Draft Pick Simulator (Mobile Legends)
 
 Proyek mata kuliah Basis Data. Aplikasi web untuk mensimulasikan ban dan pick hero Mobile Legends,
-dengan seluruh data disimpan dan diolah di **MongoDB** (19 koleksi).
+dengan seluruh data disimpan dan diolah di **MongoDB** (17 koleksi).
 
 Sebelum sesi draft dimulai, pengguna **memilih format pertandingan** (Ranked Legend, Ranked Mythic,
 Tournament, Scrim Latihan). Urutan ban dan pick tiap format disimpan sebagai data di koleksi
@@ -12,7 +12,7 @@ Untuk analis turnamen, **tim dan roster dibuat sekali** (halaman Tim & Roster, b
 dan dikelompokkan dalam **turnamen**. Pemain tidak perlu dimasukkan satu per satu untuk tiap match.
 Pencatatan draft memakai satu alur terpadu: match bisa langsung dimulai (dengan tanggal hari ini atau tanggal lain
 opsional) maupun **Terjadwal** lebih dulu, dan mendukung seri **BO1 / BO3 / BO5 / BO7** (non-Ranked) serta **nama match**
-opsional (mis. `Sparing SMA 1 Vs SMA 2`). Timer dan detail pick (pemain, lane, spell, emblem, skin) boleh diisi langsung
+opsional (mis. `Sparing SMA 1 Vs SMA 2`). Timer dan detail pick (pemain, lane, spell, emblem) boleh diisi langsung
 saat draft maupun dilengkapi belakangan di halaman **Lengkapi pick**.
 
 ## Kebutuhan
@@ -42,19 +42,19 @@ Tes logika tim, roster, dan draft (tanpa MongoDB, memakai database tiruan di `te
 npm test
 ```
 
-Untuk **mengosongkan data log** (turnamen, tim, pemain, match, langkah draft, statistik, kepemilikan skin) pada database
+Untuk **mengosongkan data log** (turnamen, tim, pemain, match, langkah draft, statistik) pada database
 yang sudah terisi, tanpa menyentuh data master dan tanpa seed ulang:
 
 ```bash
 npm run bersihkan      # menjalankan db/bersihkan_log.js
 ```
 
-Data master yang dipertahankan: `server`, `role`, `hero`, `hero_role`, `hero_skin`, `spell`, `emblem`, `draft_format`.
+Data master yang dipertahankan: `server`, `role`, `hero`, `hero_role`, `spell`, `emblem`, `draft_format`.
 Koleksi, validator, index, dan view tetap utuh. `npm run seed` sendiri sudah menghasilkan database yang bersih
 seperti ini (data transaksi kosong).
 
 Database lama perlu di-seed ulang (`npm run seed`) karena skema berubah: ada koleksi `spell` dan `emblem`,
-field `id_spell` dan `id_emblem` di `draft_action`, serta `harga_bp` dan `harga_diamond` menjadi opsional.
+field `id_spell` dan `id_emblem` di `draft_action`, serta `harga_bp` menjadi opsional.
 Perubahan terbaru: koleksi `turnamen` dan `tim_master`, field `id_tim` dan `aktif` di `player` (rank, server, dan
 lane utama menjadi opsional), serta `nama_match`, `id_seri`, `bo`, `id_turnamen`, `tahap`, `game_ke` di `match` dan `id_tim_master` di `team`.
 Tahap 2 melonggarkan validator `draft_action` (pick tidak lagi wajib pemain dan lane) dan menambah turnamen ke view
@@ -101,7 +101,6 @@ public/                    antarmuka (HTML + Bootstrap + JavaScript biasa); inde
 | Koleksi | Isi |
 | --- | --- |
 | `hero`, `role`, `hero_role` | (master) 133 hero Mobile Legends, 6 role, dan role Utama/Sekunder tiap hero |
-| `hero_skin` (master), `punya_skin` (log) | Skin hero dan kepemilikan skin pemain |
 | `spell` (master) | 12 battle spell: cooldown, level unlock, dan deskripsi efek |
 | `emblem` (master) | 7 set emblem (Common, Tank, Assassin, Mage, Fighter, Support, Marksman) beserta atribut dasar |
 | `server` (master); `player`, `player_backup`, `player_hero_stat` (log) | Server, pemain (anggota roster tim), dan statistik pemain per hero |
@@ -120,10 +119,7 @@ otomatis. Data diambil dari sumber lain yang bisa dibaca:
   di sumber, Sekunder adalah role kedua. Sumbernya situs panduan, bukan data resmi Moonton, sehingga
   sebagian role bisa berbeda dari tampilan di dalam game. Koreksi lewat halaman Admin.
 - **Battle spell dan emblem**: mlbbhub.com (patch 2.1.90). Talent emblem belum dimasukkan.
-- **Skin**: hanya 5 skin Legend yang terverifikasi (Conqueror Gord, Obsidian Blade Alucard, Cosmic Gleam Gusion,
-  Infernal Blaze Valir, King of Hell Franco). Daftar skin lengkap tidak tersedia dari sumber yang bisa dibaca;
-  tambahkan lewat `POST /api/master/hero_skin`.
-- **Harga hero (BP) dan harga skin (diamond)**: tidak diisi karena sumber saling bertentangan. Field ini opsional.
+- **Harga hero (BP)**: tidak diisi karena sumber saling bertentangan. Field ini opsional.
 - Hero Collie (hero ke-134) belum
   dimasukkan karena belum rilis di server utama pada sumber yang dipakai.
 
@@ -152,8 +148,7 @@ dengan mengedit bagian `FORMAT` di `db/draft_pick_mongo.js` lalu menjalankan `np
 | Tanggal selesai turnamen tidak sebelum tanggal mulai | validator `$or` + `$expr` |
 | Status match hanya Terjadwal, Berlangsung, atau Selesai; BO hanya 1, 3, 5, atau 7 | validator `$jsonSchema` (`enum`) |
 | Timeout tanpa hero; Selesai wajib hero. Pick boleh hanya berisi hero (pemain dan lane menyusul) | validator `$jsonSchema` + `$or` |
-| Pemain, lane, skin, battle spell, dan emblem hanya untuk PICK | validator `$or` |
-| Skin hanya bila pemainnya sudah diisi | validator `$or` |
+| Pemain, lane, battle spell, dan emblem hanya untuk PICK | validator `$or` |
 | `total_menang` tidak melebihi `total_match_hero` | validator `$expr` |
 | Jumlah langkah format = total ban + total pick | validator `$expr` |
 | Referensi antar koleksi | `cekReferensi()` (pengganti foreign key) |
@@ -168,7 +163,7 @@ dan Red dari daftar tim), giliran draft (timer dengan Jeda & Timeout otomatis op
 atau menyusul), halaman Lengkapi pick, batalkan langkah terakhir, batalkan match, pencarian dan filter hero, ringkasan
 dan tutup match, riwayat dengan filter tanggal, format, turnamen, tim, dan status (serta hapus riwayat), detail match,
 profil pemain, statistik (ban, pick, battle spell, emblem, win rate, per lane, per bulan, durasi), dan halaman Admin
-untuk hero, role, server, battle spell, emblem, skin, dan format.
+untuk hero, role, server, battle spell, emblem, dan format.
 
 **Tim & Roster**: buat tim, lalu tempel daftar pemain, satu per baris, mis. `Kairi, Jungle`. Lane boleh dikosongkan
 dan hanya petunjuk (lane yang dimainkan tetap dipilih saat pick). Baris yang salah atau kembar dilewati dan
@@ -180,7 +175,7 @@ format, dan tim; roster otomatis mengikuti tim. (2) Pilih **Mulai Draft** (bisa 
 pertandingan lampau, atau kosongkan untuk hari ini) maupun **Simpan sebagai terjadwal** lalu **Mulai** saat pertandingan
 dimulai (waktu mulai diganti waktu sebenarnya). (3) Pilih hero tiap giliran; tiap langkah langsung tersimpan, dengan timer
 yang bisa dijeda serta isian detail pick opsional. (4) Lengkapi pick: pemain (dari roster tim), lane (tidak boleh sama
-dalam satu tim), skin (harus milik pemain), battle spell, emblem; bisa juga setelah match ditutup. (5) Tutup match dan
+dalam satu tim), battle spell, emblem; bisa juga setelah match ditutup. (5) Tutup match dan
 catat pemenang; statistik pemain-hero dihitung dari pick yang pemainnya terisi, dan ikut disesuaikan bila pick
 dilengkapi atau diubah setelahnya.
 **Durasi** draft dan durasi per giliran dihitung bila dikirim saat draft. Match Terjadwal bisa dibatalkan (dihapus)
@@ -210,9 +205,6 @@ Semua angka dihitung di MongoDB, bukan di Node: `$lookup` + `$unwind`, `$addFiel
 lengkap dengan `explain()` yang membuktikan analisis pemain memakai `idx_action_player`.
 
 ## Poles antarmuka (tahap 4)
-- **Skin**: tab *Skin hero* di Admin (tambah, ubah tier dan harga, hapus; skin yang masih dimiliki pemain tidak bisa dihapus).
-  Di profil pemain, skin diberikan dan dilepas lewat `POST /api/players/:id/skins` dan
-  `DELETE /api/players/:id/skins/:idSkin` (koleksi `punya_skin`). Hanya skin milik pemain yang bisa dipakai saat pick.
 - **Layar draft**: kartu hero bisa dipilih dengan keyboard (Tab, Enter atau Spasi), Enter di kotak cari memilih bila
   hasilnya tinggal satu, giliran diumumkan ke pembaca layar (`aria-live`), dan banner giliran menempel di atas pada ponsel.
 - **Statistik**: win rate punya pemilih minimal match (1, 3, 5, 10). Bawaannya **3**, sebelumnya 10, supaya data

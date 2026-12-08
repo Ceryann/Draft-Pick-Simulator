@@ -6,11 +6,11 @@
  *   npm run bersihkan
  *
  * Yang dikosongkan (isi dokumennya saja):
- *   turnamen, tim_master, player (roster), player_backup, player_hero_stat, punya_skin,
+ *   turnamen, tim_master, player (roster), player_backup, player_hero_stat,
  *   match, team, draft_action
  *
  * Yang TIDAK disentuh (data master):
- *   server, role, hero, hero_role, hero_skin, spell, emblem, draft_format
+ *   server, role, hero, hero_role, spell, emblem, draft_format
  *
  * Koleksi, validator, index, dan view tetap utuh (hanya deleteMany, bukan drop),
  * jadi aplikasi bisa langsung dipakai lagi tanpa seed ulang.
@@ -22,10 +22,10 @@ const D = db.getSiblingDB(NAMA_DB);
 
 // Urutan: anak dulu, induk belakangan (referensi tidak dicek MongoDB, tapi urutan ini tetap rapi).
 const TRANSAKSI = [
-  "draft_action", "team", "match", "punya_skin", "player_hero_stat", "player_backup", "player",
+  "draft_action", "team", "match", "player_hero_stat", "player_backup", "player",
   "tim_master", "turnamen",
 ];
-const MASTER = ["server", "role", "hero", "hero_role", "hero_skin", "spell", "emblem", "draft_format"];
+const MASTER = ["server", "role", "hero", "hero_role", "spell", "emblem", "draft_format"];
 
 const ada = new Set(D.getCollectionNames());
 const hitung = (n) => (ada.has(n) ? D.getCollection(n).countDocuments() : null);
