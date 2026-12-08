@@ -9,13 +9,15 @@
  *    beberapa puluh detik sebelum pembersih TTL MongoDB berjalan.
  *  - Dua peran: `admin` (mengelola data master dan akun pengguna, melihat semua data) dan `analis`
  *    (hanya melihat dan mengubah data miliknya sendiri; lihat akses.js).
- *  - Akun admin pertama dibuat lewat setup awal (hanya bisa selama belum ada pengguna). Akun berikutnya
- *    dibuat admin; tidak ada pendaftaran terbuka.
+ *  - Akun admin pertama dibuat lewat setup awal (hanya bisa selama belum ada pengguna). Akun analis
+ *    dapat mendaftar mandiri lewat /api/auth/register (sekaligus menerima data awal tim & Playoff
+ *    MPL ID S18) atau dibuat oleh admin lewat /api/pengguna.
  *  - Login dibatasi: 5 kali gagal berturut-turut untuk pasangan username dan alamat IP mengunci 5 menit.
  */
 
 const crypto = require('crypto');
 const { AppError, idBerikut } = require('./draftService');
+const mplSeed = require('./mplSeedService');
 
 let db;
 const init = (d) => { db = d; };
@@ -217,23 +219,52 @@ async function daftarPengguna() {
   return semua.map(publik).sort((a, b) => a.username.localeCompare(b.username));
 }
 
-// Pendaftaran mandiri: selalu membuat akun dengan peran "analis" setelah setup admin selesai.
+// Pendaftaran mandiri: selalu membuat akun dengan peran "analis" setelah setup admin selesai,
+// sekaligus menyiapkan daftar tim MPL ID S18 beserta pertandingan Playoff untuk akun baru.
 async function daftarAkun(body) {
   if ((await jumlahPengguna()) === 0) throw new AppError(409, 'Belum ada admin. Lakukan setup admin lebih dulu.');
-  return buatPengguna({ username: body.username, nama: body.nama, sandi: body.sandi, peran: 'analis' });
+  const pengguna = await buatPengguna({ username: body.username, nama: body.nama, sandi: body.sandi, peran: 'analis' });
+  try {
+    await mplSeed.seedUntukPemilik(db, pengguna._id);
+  } catch (e) {
+    await mplSeed.hapusDataPemilik(db, pengguna._id).catch(() => {});
+    await c('pengguna').deleteOne({ _id: pengguna._id }).catch(() => {});
+    throw e;
+  }
+  return pengguna;
 }
 
 async function buatPengguna(body) {
   const username = usernameValid(body.username);
-  const doc = {
-    _id: await idBerikut('pengguna', 'U', 3), username, nama: namaValid(body.nama, username),
-    sandi_hash: await hashSandi(sandiValid(body.sandi)), peran: peranValid(body.peran || 'analis'), aktif: true, dibuat: new Date(sekarang()),
-  };
-  try { await c('pengguna').insertOne(doc); } catch (e) {
-    if (e && e.code === 11000) throw new AppError(409, 'Username "' + username + '" sudah dipakai.');
-    throw e;
+  const nama = namaValid(body.nama, username);
+  const sandiHash = await hashSandi(sandiValid(body.sandi));
+  const peran = peranValid(body.peran || 'analis');
+  const dibuat = new Date(sekarang());
+
+  for (let coba = 0; coba < 5; coba += 1) {
+    const doc = {
+      _id: await idBerikut('pengguna', 'U', 3),
+      username,
+      nama,
+      sandi_hash: sandiHash,
+      peran,
+      aktif: true,
+      dibuat,
+    };
+    try {
+      await c('pengguna').insertOne(doc);
+      return publik(doc);
+    } catch (e) {
+      if (e && e.code === 11000) {
+        if (await c('pengguna').findOne({ username })) {
+          throw new AppError(409, 'Username "' + username + '" sudah dipakai.');
+        }
+        continue; // bentrok _id karena pendaftaran bersamaan: coba nomor berikutnya
+      }
+      throw e;
+    }
   }
-  return publik(doc);
+  throw new AppError(409, 'Gagal membuat akun karena antrean pendaftaran. Coba lagi.');
 }
 
 // Mengubah nama, peran, status aktif, atau mereset sandi. Perubahan peran, status, dan sandi mencabut sesi pengguna itu.

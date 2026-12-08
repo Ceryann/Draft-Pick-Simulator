@@ -140,7 +140,7 @@ function layarMasuk(setup, pesan, mode = 'login') {
       <p class="text-secondary small mb-3">${setup
         ? 'Belum ada akun. Akun pertama ini menjadi <b>admin</b>: mengelola data master (hero, spell, format) dan akun analis. Simulasi serta rekap pertandingan dijalankan dengan akun <b>analis</b>.'
         : daftar
-          ? 'Buat akun <b>analis</b> untuk mencatat tim, turnamen, simulasi draft, dan analisis pertandingan.'
+          ? 'Buat akun <b>analis</b> untuk mencatat tim, turnamen, simulasi draft, dan analisis pertandingan. Daftar tim MPL ID S18 beserta pertandingan Playoff langsung disiapkan.'
           : 'Masuk untuk membuka aplikasi sesuai peran akun Anda.'}</p>
       ${pesan ? '<div class="alert alert-warning py-2 small" role="alert">' + esc(pesan) + '</div>' : ''}
       <div id="galat-masuk" class="alert alert-danger py-2 small d-none" role="alert"></div>
@@ -172,7 +172,7 @@ function layarMasuk(setup, pesan, mode = 'login') {
       pengguna = r.pengguna; perbaruiNav();
       document.title = 'Draft Pick Simulator';
       if (setup && r.diserahkan) toast(r.diserahkan + ' data lama diserahkan ke akun ini.', 'success');
-      if (daftar) toast('Akun analis berhasil dibuat.', 'success');
+      if (daftar) toast('Akun analis dibuat. Data tim & Playoff MPL ID S18 siap digunakan.', 'success');
       navigasi();
     } catch (e) {
       tombol.disabled = false;
@@ -218,7 +218,7 @@ async function halamanPengguna() {
   const tgl = (d) => (d ? fmtTgl(d) : '-');
   app.innerHTML = `
     <h2 class="h4">Pengguna</h2>
-    <p class="text-secondary small">Setiap analis hanya melihat data miliknya sendiri. Tidak ada pendaftaran terbuka: akun dibuat di sini. Menonaktifkan akun, mengubah peran, atau mereset sandi langsung mengeluarkan akun itu dari semua perangkat.</p>
+    <p class="text-secondary small">Setiap analis hanya melihat data miliknya sendiri. Analis baru bisa mendaftar langsung lewat tab <b>Daftar akun</b> di halaman masuk (otomatis mendapat tim &amp; Playoff MPL ID S18), atau dibuat oleh admin di sini. Menonaktifkan akun, mengubah peran, atau mereset sandi langsung mengeluarkan akun itu dari semua perangkat.</p>
     <form id="form-pengguna" class="row g-2 mb-4 align-items-end">
       <div class="col-md-2"><label class="form-label small mb-0">Username</label><input class="form-control form-control-sm" name="username" required maxlength="30" autocomplete="off" autocapitalize="none"></div>
       <div class="col-md-3"><label class="form-label small mb-0">Nama</label><input class="form-control form-control-sm" name="nama" maxlength="60" autocomplete="off"></div>

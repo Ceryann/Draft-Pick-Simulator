@@ -17,7 +17,7 @@
  * - harga_bp sengaja TIDAK diisi karena tidak ada sumber yang konsisten.
  *   Field ini bersifat opsional; isi lewat halaman Admin bila diperlukan.
  * - Hanya DATA MASTER yang di-seed (server, role, hero, hero_role, spell, emblem,
- *   draft_format). Data transaksi (turnamen, tim_master, player, player_backup, player_hero_stat,
+ *   draft_format). Data transaksi (turnamen, tim_master, player, player_hero_stat,
  *   match, team, draft_action) dibiarkan kosong; strukturnya tetap dibuat lengkap dengan
  *   validator dan index. turnamen, tim_master, dan player (roster) diisi lewat halaman Tim & Roster.
  *   Untuk mengosongkan database yang sudah terisi tanpa menyentuh data master: npm run bersihkan.
@@ -36,7 +36,7 @@ const D = db.getSiblingDB(NAMA_DB);
 ["v_draft_board", "v_hero_stats", "v_match_lengkap"].forEach((n) => D.getCollection(n).drop());
 [
   "draft_action", "team", "match", "draft_format", "player_hero_stat",
-  "player_backup", "player", "tim_master", "turnamen", "hero_role", "hero", "role",
+  "player", "tim_master", "turnamen", "hero_role", "hero", "role",
   "server", "spell", "emblem", "sesi", "pengguna",
 ].forEach((n) => D.getCollection(n).drop());
 
@@ -180,9 +180,6 @@ const propPlayer = {
   aktif: bool, // tidak ada = aktif; false = keluar dari roster tetapi riwayatnya dipertahankan
 };
 buatKoleksi("player", propPlayer, ["nickname"]);
-// Salinan struktur player, sengaja dibiarkan kosong (seperti di dump SQL).
-buatKoleksi("player_backup", Object.assign({ waktu_backup: { bsonType: "date" } }, propPlayer),
-  ["nickname"]);
 
 buatKoleksi(
   "player_hero_stat",
@@ -474,7 +471,7 @@ D.emblem.insertMany(EMBLEM.map((e, i) => ({
   atribut: e[1].map((a) => ({ nama: a[0], nilai: a[1], persen: !!a[2] })),
 })));
 
-// 4.4 Pemain, player_backup, dan player_hero_stat sengaja dikosongkan (data transaksi).
+// 4.4 Pemain dan player_hero_stat sengaja dikosongkan (data transaksi).
 
 // 4.7 Format pertandingan: urutan langkah disimpan sebagai data
 function susun(...fase) {
@@ -609,7 +606,7 @@ D.createView("v_match_lengkap", "match", [
 print("Selesai. Isi database " + NAMA_DB + ":");
 [
   "pengguna", "sesi", "server", "role", "hero", "hero_role", "spell", "emblem", "turnamen", "tim_master",
-  "player", "player_backup", "player_hero_stat", "draft_format", "match", "team", "draft_action",
+  "player", "player_hero_stat", "draft_format", "match", "team", "draft_action",
 ].forEach((n) => print("  " + n.padEnd(18) + D.getCollection(n).countDocuments()));
 print("View: v_draft_board, v_hero_stats, v_match_lengkap");
 print("Data transaksi (turnamen, tim, player, match, dst.) dan akun pengguna kosong. Berikutnya: npm start,");

@@ -6,7 +6,7 @@
  *   npm run bersihkan
  *
  * Yang dikosongkan (isi dokumennya saja):
- *   turnamen, tim_master, player (roster), player_backup, player_hero_stat,
+ *   turnamen, tim_master, player (roster), player_hero_stat,
  *   match, team, draft_action
  *
  * Yang TIDAK disentuh (data master):
@@ -22,7 +22,7 @@ const D = db.getSiblingDB(NAMA_DB);
 
 // Urutan: anak dulu, induk belakangan (referensi tidak dicek MongoDB, tapi urutan ini tetap rapi).
 const TRANSAKSI = [
-  "draft_action", "team", "match", "player_hero_stat", "player_backup", "player",
+  "draft_action", "team", "match", "player_hero_stat", "player",
   "tim_master", "turnamen",
 ];
 const MASTER = ["server", "role", "hero", "hero_role", "spell", "emblem", "draft_format"];
