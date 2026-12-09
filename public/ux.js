@@ -1,6 +1,6 @@
 'use strict';
 /*
- * ux.js - perbaikan kenyamanan pemakaian (dimuat SETELAH app.js, lihat index.html).
+ * ux.js - perbaikan kenyamanan pemakaian (dimuat SETELAH app.js, lihat app.html).
  *
  * Isinya mengganti atau membungkus halaman di app.js lewat tabel `rute`, tanpa mengubah app.js:
  *   draft      : ubah langkah mana pun lewat modal (hero, pemain, lane, spell, emblem), isi langkah Timeout,

@@ -26,7 +26,7 @@ lebih dulu. Detail pick (pemain, lane, spell, emblem, skin) boleh dilengkapi bel
 npm install            # pasang express dan driver mongodb
 cp .env.example .env   # lalu sesuaikan isinya bila perlu (Windows: copy .env.example .env)
 npm run seed           # buat koleksi, validator, index, view, dan data master (bisa diulang dari nol)
-npm start              # buka http://localhost:3000
+npm start              # halaman depan: http://localhost:3000 (aplikasi dan layar login: /app.html)
 ```
 
 Untuk mencoba query dan bukti index tanpa aplikasi:
@@ -92,7 +92,7 @@ server/draftService.js     match (Live/Replay/Terjadwal), langkah draft, lengkap
 server/timService.js       turnamen, tim permanen, roster (termasuk tempel banyak pemain)
 server/analisisService.js  analisis per tim, turnamen, dan pemain (aggregation pipeline)
 test/                      tes node:test, database tiruan dalam memori, dan evaluator aggregation kecil (miniAggregate.js)
-public/                    antarmuka (HTML + Bootstrap + JavaScript biasa)
+public/                    antarmuka (HTML + Bootstrap + JavaScript biasa); index.html = halaman depan, app.html = aplikasi + layar login, logo.svg = logo
 ```
 
 ## Koleksi

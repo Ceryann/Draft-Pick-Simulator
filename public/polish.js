@@ -1,6 +1,6 @@
 'use strict';
 /*
- * polish.js - merapikan Beranda dan kartu akun (dimuat SETELAH app.js dan ux.js, lihat index.html).
+ * polish.js - merapikan Beranda dan kartu akun (dimuat SETELAH app.js dan ux.js, lihat app.html).
  *
  * Seperti ux.js, file ini mengganti halaman lewat tabel `rute` tanpa mengubah app.js.
  * Fungsi beranda() lama di app.js tidak dipakai lagi dan boleh dihapus.
