@@ -3,7 +3,9 @@
  * Contoh method CRUD, operator query, aggregation pipeline, view, index/explain,
  * serta fungsi pengganti foreign key dan stored procedure.
  *
- * Jalankan SETELAH draft_pick_mongo.js:
+ * Jalankan SETELAH draft_pick_mongo.js. Database hasil seed hanya berisi data master, jadi query
+ * yang membaca data transaksi (match, langkah draft, pemain) mengembalikan hasil kosong sampai
+ * aplikasi dipakai (bagian D1, D3, E1, E2 dilewati bila belum ada match).
  *   mongosh "mongodb://127.0.0.1:27017" --file db/draft_pick_queries.js
  *
  * Isi:
@@ -19,6 +21,11 @@
 const NAMA_DB = (typeof process !== "undefined" && process.env && process.env.DB_NAME) || "draft_pick";
 const D = db.getSiblingDB(NAMA_DB);
 const JUDUL = (t) => print("\n=== " + t + " ===");
+
+// Match tertua yang ada (null bila database masih bersih), dipakai bagian D dan E.
+const MATCH_UJI = D.match.find({}, { _id: 1 }).sort({ tanggal_match: 1 }).limit(1).toArray()[0];
+const ID_MATCH = MATCH_UJI ? MATCH_UJI._id : null;
+const TANPA_MATCH = "(dilewati: belum ada data match. Buat satu match lewat aplikasi lalu jalankan ulang.)";
 
 // =====================================================================
 // FUNGSI (pengganti FOREIGN KEY dan STORED PROCEDURE)
@@ -248,9 +255,9 @@ printjson(D.hero_role.aggregate([
   { $sort: { jumlah: -1 } },
 ]).toArray());
 
-JUDUL("C9. Hero andalan pemain (MMR di atas batas): $lookup dengan pipeline dan let");
+JUDUL("C9. Hero andalan pemain pertama (MMR di atas batas): $lookup dengan pipeline dan let");
 printjson(D.player.aggregate([
-  { $match: { nickname: "Rynz" } },
+  { $limit: 1 }, // pemain pertama yang ada (kosong bila belum ada pemain)
   {
     $lookup: {
       from: "player_hero_stat", let: { pid: "$_id", batas: 1800 },
@@ -283,15 +290,15 @@ JUDUL("C10. Battle spell dan emblem yang paling sering dipakai: $group + $lookup
 // =====================================================================
 // D. VIEW
 // =====================================================================
-JUDUL("D1. v_draft_board: papan draft match M003 (termasuk spell dan emblem)");
-printjson(D.v_draft_board.find({ id_match: "M003" }, { _id: 0, turn_number: 1, sisi: 1, tipe_aksi: 1, hero: 1, pemain: 1, lane: 1, spell: 1, emblem: 1 }).sort({ turn_number: 1 }).skip(6).limit(6).toArray());
+JUDUL("D1. v_draft_board: papan draft satu match (termasuk spell dan emblem)");
+if (!ID_MATCH) print(TANPA_MATCH); else printjson(D.v_draft_board.find({ id_match: ID_MATCH }, { _id: 0, turn_number: 1, sisi: 1, tipe_aksi: 1, hero: 1, pemain: 1, lane: 1, spell: 1, emblem: 1 }).sort({ turn_number: 1 }).skip(6).limit(6).toArray());
 
 JUDUL("D2. v_hero_stats: 5 hero dengan ban terbanyak");
 printjson(D.v_hero_stats.find({}, { nama_hero: 1, total_ban: 1, total_pick: 1, win_rate: 1 }).sort({ total_ban: -1 }).limit(5).toArray());
 
 JUDUL("D3. v_match_lengkap (embedding): format, tim, dan jumlah langkah satu match");
-const lengkap = D.v_match_lengkap.findOne({ _id: "M001" });
-printjson({ id: lengkap._id, format: lengkap.format.nama_format, tim: lengkap.tim.map((t) => t.warna_aksi + ": " + t.nama_tim), jumlah_langkah: lengkap.langkah.length });
+const lengkap = ID_MATCH && D.v_match_lengkap.findOne({ _id: ID_MATCH });
+if (!lengkap) print(TANPA_MATCH); else printjson({ id: lengkap._id, format: lengkap.format.nama_format, tim: lengkap.tim.map((t) => t.warna_aksi + ": " + t.nama_tim), jumlah_langkah: lengkap.langkah.length });
 
 // =====================================================================
 // E. INDEX & EXPLAIN
@@ -304,19 +311,21 @@ function tahapan(plan) {
 }
 
 JUDUL("E1. explain(): pencarian langkah satu match memakai uq_match_turn");
-const e1 = D.draft_action.find({ id_match: "M001", turn_number: 5 }).explain("executionStats");
+const e1 = D.draft_action.find({ id_match: ID_MATCH || "-", turn_number: 5 }).explain("executionStats");
 print("rencana: " + tahapan(e1) + " | dokumen diperiksa: " + e1.executionStats.totalDocsExamined);
 
 JUDUL("E2. Bukti unique index: menyisipkan hero ganda ditolak MongoDB");
 try {
-  const sudah = D.draft_action.findOne({ id_match: "M001", id_hero: { $exists: true } });
+  const sudah = ID_MATCH && D.draft_action.findOne({ id_match: ID_MATCH, id_hero: { $exists: true } });
+  if (!sudah) throw { code: "LEWATI" };
   D.draft_action.insertOne({
-    _id: "A99999", id_match: "M001", id_team: sudah.id_team, turn_number: 99, tipe_aksi: "BAN",
+    _id: "A99999", id_match: ID_MATCH, id_team: sudah.id_team, turn_number: 99, tipe_aksi: "BAN",
     status: "Selesai", id_hero: sudah.id_hero, durasi_detik: 1, waktu_aksi: new Date(),
   });
   print("TIDAK SEHARUSNYA SAMPAI SINI");
 } catch (e) {
-  print("Ditolak seperti yang diharapkan: kode " + e.code + " (" + (e.message.match(/index: (\w+)/) || [])[1] + ")");
+  if (e.code === "LEWATI") print("Hero ganda: " + TANPA_MATCH);
+  else print("Ditolak seperti yang diharapkan: kode " + e.code + " (" + (e.message.match(/index: (\w+)/) || [])[1] + ")");
 }
 try {
   D.draft_action.insertOne({ _id: "A99998", id_match: "M001", id_team: "T0001", turn_number: 98, tipe_aksi: "PICK", status: "Selesai", id_hero: "H020", waktu_aksi: new Date() });

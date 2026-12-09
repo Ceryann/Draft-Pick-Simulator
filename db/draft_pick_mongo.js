@@ -6,7 +6,7 @@
  *   mongosh "mongodb://127.0.0.1:27017" --file db/draft_pick_mongo.js
  *
  * Skrip ini bisa dijalankan ulang dari nol: semua koleksi dan view dihapus lalu dibuat lagi.
- * Isinya: 15 koleksi, validator $jsonSchema, unique index, 3 view, dan data seed.
+ * Isinya: 15 koleksi, validator $jsonSchema, unique index, 3 view, dan data master.
  *
  * Catatan sumber data:
  * - Hero (133 hero sampai Hirara, Juni 2026) dan role Utama/Sekunder diambil dari daftar hero
@@ -17,7 +17,10 @@
  * - harga_bp dan harga_diamond sengaja TIDAK diisi karena tidak ada sumber yang konsisten.
  *   Kedua field bersifat opsional; isi lewat halaman Admin bila diperlukan.
  * - Skin: hanya 5 skin Legend yang terverifikasi. Tambahkan skin lain lewat API /api/master/hero_skin.
- * - Nama pemain, nama tim, dan match contoh adalah data contoh buatan sendiri.
+ * - Hanya DATA MASTER yang di-seed (server, role, hero, hero_role, hero_skin, spell, emblem,
+ *   draft_format). Data transaksi (player, player_backup, player_hero_stat, punya_skin, match, team,
+ *   draft_action) dibiarkan kosong; strukturnya tetap dibuat lengkap dengan validator dan index.
+ *   Untuk mengosongkan database yang sudah terisi tanpa menyentuh data master: npm run bersihkan.
  * - Urutan ban/pick TIDAK ditulis di kode aplikasi. Setiap format pertandingan
  *   (Ranked Legend, Ranked Mythic, Tournament, Scrim) adalah satu dokumen di draft_format
  *   yang menyimpan urutan langkahnya sendiri (urutannya adalah contoh).
@@ -284,17 +287,7 @@ D.draft_action.createIndex({ id_emblem: 1 }, { name: "idx_action_emblem", partia
 // =====================================================================
 // 4. SEED
 // =====================================================================
-// 4.1 Pembangkit angka acak yang deterministik, supaya seed selalu sama.
-function mulberry32(a) {
-  return function () {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const rnd = mulberry32(2026);
-const pilih = (arr) => arr[Math.floor(rnd() * arr.length)];
+// 4.1 Helper penomoran ID
 const pad = (n, w) => String(n).padStart(w, "0");
 
 // 4.2 Server & role
@@ -360,8 +353,6 @@ const HERO = [
   ["Marcel", "Support"], ["Hirara", "Assassin"],
 ];
 const idHero = (nama) => "H" + pad(HERO.findIndex((h) => h[0] === nama) + 1, 3);
-const utamaHero = {}; // id_hero -> nama role utama
-HERO.forEach((h, i) => { utamaHero["H" + pad(i + 1, 3)] = h[1]; });
 
 D.hero.insertMany(HERO.map((h, i) => ({ _id: "H" + pad(i + 1, 3), nama_hero: h[0], aktif: true })));
 
@@ -388,7 +379,6 @@ const SPELL = [
   ["Arrival", 75, 25, "Setelah channel 3 detik, teleport ke turret, base, minion, atau trap sekutu dan mendapat movement speed +60% yang menurun dalam 3 detik."],
 ];
 D.spell.insertMany(SPELL.map((s, i) => ({ _id: "SP" + pad(i + 1, 2), nama_spell: s[0], cooldown_detik: s[1], level_unlock: s[2], deskripsi: s[3] })));
-const idSpell = (nama) => "SP" + pad(SPELL.findIndex((s) => s[0] === nama) + 1, 2);
 
 // 4.3c Emblem (7 set): atribut dasar tiap set - data game, patch 2.1.90
 const EMBLEM = [
@@ -405,17 +395,6 @@ D.emblem.insertMany(EMBLEM.map((e, i) => ({
   nama_emblem: e[0],
   atribut: e[1].map((a) => ({ nama: a[0], nilai: a[1], persen: !!a[2] })),
 })));
-const idEmblem = (nama) => "E" + pad(EMBLEM.findIndex((e) => e[0] === nama) + 1, 2);
-
-// Pilihan spell yang masuk akal per role utama hero (untuk data match contoh).
-const SPELL_ROLE = {
-  Marksman: ["Inspire", "Flicker", "Purify", "Sprint"],
-  Mage: ["Flicker", "Purify", "Petrify", "Flameshot"],
-  Fighter: ["Flicker", "Vengeance", "Sprint", "Purify"],
-  Tank: ["Flicker", "Arrival", "Aegis", "Vengeance"],
-  Support: ["Flicker", "Revitalize", "Arrival", "Aegis"],
-  Assassin: ["Flicker", "Execute", "Purify", "Sprint"],
-};
 
 // 4.4 Skin: hanya 5 skin Legend yang terverifikasi (daftar skin Legend oneesports.gg).
 // Daftar skin lengkap tidak tersedia dari sumber yang bisa dibaca otomatis; tambahkan lewat Admin/API.
@@ -428,48 +407,7 @@ const skins = SKIN_LEGEND.map(([nama, hero], k) => ({
 }));
 D.hero_skin.insertMany(skins);
 
-// 4.5 Pemain (10 orang: P001-P005 biasa di sisi Blue, P006-P010 di sisi Red pada seed)
-const NICK = ["Rynz", "KaizenX", "Bimo", "Arsa", "Nalendra", "Tirta", "Dewangga", "Sakti", "Yuda", "Raka"];
-const players = NICK.map((n, i) => ({
-  _id: "P" + pad(i + 1, 3),
-  nickname: n,
-  id_server: i % 5 === 4 ? "S02" : i % 7 === 6 ? "S03" : "S01",
-  rank: RANKS[2 + (i % 4)],
-  lane_utama: LANES[i % 5],
-}));
-D.player.insertMany(players);
-// player_backup sengaja dikosongkan.
-
-// 4.6 Statistik per hero + kepemilikan skin
-// Tiap pemain memiliki 1-2 skin Legend; hero skin itu otomatis masuk daftar hero andalannya.
-const statHero = {}; // id_player -> [id_hero]
-const statDocs = [];
-const punya = [];
-players.forEach((p, i) => {
-  const idxSkin = [i % 5];
-  if (i % 2 === 0) idxSkin.push((i + 1) % 5);
-  const dipilih = new Set(idxSkin.map((k) => skins[k].id_hero));
-  while (dipilih.size < 8) dipilih.add("H" + pad(1 + Math.floor(rnd() * HERO.length), 3));
-  statHero[p._id] = [...dipilih];
-  statHero[p._id].forEach((h) => {
-    const total = 8 + Math.floor(rnd() * 53);
-    const menang = Math.floor(total * (0.35 + rnd() * 0.4));
-    statDocs.push({
-      _id: "PHS" + pad(statDocs.length + 1, 4),
-      id_hero: h, id_player: p._id,
-      total_match_hero: total, total_menang: menang,
-      mmr_hero: 900 + Math.floor(rnd() * 1300),
-    });
-  });
-  idxSkin.forEach((k) => punya.push({ _id: "PS" + pad(punya.length + 1, 4), id_player: p._id, id_skin: skins[k]._id }));
-});
-D.player_hero_stat.insertMany(statDocs);
-D.punya_skin.insertMany(punya);
-const skinMilik = {}; // id_player -> { id_hero: id_skin }
-punya.forEach((x) => {
-  const s = skins.find((k) => k._id === x.id_skin);
-  (skinMilik[x.id_player] = skinMilik[x.id_player] || {})[s.id_hero] = s._id;
-});
+// 4.5 Pemain, player_backup, player_hero_stat, dan punya_skin sengaja dikosongkan (data transaksi).
 
 // 4.7 Format pertandingan: urutan langkah disimpan sebagai data
 function susun(...fase) {
@@ -516,82 +454,8 @@ const FORMAT = [
 }));
 D.draft_format.insertMany(FORMAT);
 
-// 4.8 Match contoh, lengkap dengan langkah draft yang dibangkitkan mengikuti urutan format
-const META = ["Fanny", "Ling", "Beatrix", "Valentina", "Paquito", "Khufra", "Lancelot", "Gusion", "Claude", "Pharsa"].map(idHero);
-
-const MATCH = [
-  { f: "F02", tgl: "2026-09-12T19:00:00+07:00", biru: "Alpha Esports", merah: "Bravo Gaming", menang: "BLUE" },
-  { f: "F03", tgl: "2026-09-26T20:00:00+07:00", biru: "Garuda Five", merah: "Naga Rising", menang: "RED" },
-  { f: "F01", tgl: "2026-10-03T16:30:00+07:00", biru: "Tim Sabtu", merah: "Tim Minggu", menang: "RED" },
-  { f: "F02", tgl: "2026-10-17T19:30:00+07:00", biru: "Alpha Esports", merah: "Garuda Five", menang: "BLUE" },
-  { f: "F03", tgl: "2026-10-31T20:00:00+07:00", biru: "Naga Rising", merah: "Bravo Gaming", menang: "BLUE" },
-  { f: "F04", tgl: "2026-11-07T15:00:00+07:00", biru: "Latihan A", merah: "Latihan B", menang: "RED" },
-  { f: "F01", tgl: "2026-11-14T18:00:00+07:00", biru: "Tim Sabtu", merah: "Bravo Gaming", menang: "BLUE" },
-  // Match yang belum selesai (baru 7 langkah), untuk mencoba fitur "Lanjutkan"
-  { f: "F03", tgl: "2026-11-27T21:00:00+07:00", biru: "Alpha Esports", merah: "Naga Rising", sampai: 7 },
-];
-
-const matchDocs = [], teamDocs = [], aksiDocs = [];
-MATCH.forEach((m, mi) => {
-  const f = FORMAT.find((x) => x._id === m.f);
-  const idM = "M" + pad(mi + 1, 3);
-  const tim = {
-    BLUE: { _id: "T" + pad(teamDocs.length + 1, 4), id_match: idM, nama_tim: m.biru, warna_aksi: "BLUE" },
-    RED: { _id: "T" + pad(teamDocs.length + 2, 4), id_match: idM, nama_tim: m.merah, warna_aksi: "RED" },
-  };
-  teamDocs.push(tim.BLUE, tim.RED);
-
-  const pemainSisi = { BLUE: ["P001", "P002", "P003", "P004", "P005"], RED: ["P006", "P007", "P008", "P009", "P010"] };
-  const laneSisi = { BLUE: LANES.slice(), RED: LANES.slice() };
-  const terpakai = new Set();
-  let waktu = new Date(m.tgl).getTime();
-  let totalDetik = 0;
-  const langkah = f.urutan.slice(0, m.sampai || f.urutan.length);
-
-  langkah.forEach((st) => {
-    const aksi = { _id: "A" + pad(aksiDocs.length + 1, 5), id_match: idM, id_team: tim[st.sisi]._id, turn_number: st.turn, tipe_aksi: st.tipe };
-    const bebas = () => HERO.map((_, i) => "H" + pad(i + 1, 3)).filter((h) => !terpakai.has(h));
-
-    if (st.tipe === "BAN" && rnd() < 0.04) {
-      aksi.status = "Timeout";
-      aksi.durasi_detik = f.durasi_giliran_detik;
-    } else {
-      aksi.status = "Selesai";
-      aksi.durasi_detik = 3 + Math.floor(rnd() * (f.durasi_giliran_detik - 3));
-      let hero;
-      if (st.tipe === "PICK") {
-        const pemain = pilih(pemainSisi[st.sisi]);
-        pemainSisi[st.sisi] = pemainSisi[st.sisi].filter((x) => x !== pemain);
-        const favorit = statHero[pemain].filter((h) => !terpakai.has(h));
-        hero = favorit.length && rnd() < 0.7 ? pilih(favorit) : pilih(bebas());
-        aksi.id_player = pemain;
-        aksi.lane = laneSisi[st.sisi].shift();
-        const milik = skinMilik[pemain] && skinMilik[pemain][hero];
-        if (milik && rnd() < 0.8) aksi.id_skin = milik;
-        // Battle spell dan emblem: jungler selalu Retribution, emblem mengikuti role utama hero
-        const role = utamaHero[hero];
-        aksi.id_spell = idSpell(aksi.lane === "Jungle" ? "Retribution" : pilih(SPELL_ROLE[role]));
-        aksi.id_emblem = idEmblem(role);
-      } else {
-        const meta = META.filter((h) => !terpakai.has(h));
-        hero = meta.length && rnd() < 0.7 ? pilih(meta) : pilih(bebas());
-      }
-      aksi.id_hero = hero;
-      terpakai.add(hero);
-    }
-    waktu += aksi.durasi_detik * 1000;
-    totalDetik += aksi.durasi_detik;
-    aksi.waktu_aksi = new Date(waktu);
-    aksiDocs.push(aksi);
-  });
-
-  const doc = { _id: idM, id_format: m.f, tanggal_match: new Date(m.tgl), status: m.sampai ? "Berlangsung" : "Selesai" };
-  if (!m.sampai) { doc.pemenang = m.menang; doc.durasi_draft_detik = totalDetik; }
-  matchDocs.push(doc);
-});
-D.match.insertMany(matchDocs);
-D.team.insertMany(teamDocs);
-D.draft_action.insertMany(aksiDocs);
+// 4.8 Data transaksi (pemain, tim, match, langkah draft, statistik, kepemilikan skin)
+// sengaja TIDAK di-seed: database dimulai bersih dan terisi dari pemakaian aplikasi.
 
 // =====================================================================
 // 5. VIEW
@@ -682,4 +546,4 @@ print("Selesai. Isi database " + NAMA_DB + ":");
   "player_hero_stat", "punya_skin", "draft_format", "match", "team", "draft_action",
 ].forEach((n) => print("  " + n.padEnd(18) + D.getCollection(n).countDocuments()));
 print("View: v_draft_board, v_hero_stats, v_match_lengkap");
-print("Berikutnya: npm run queries, lalu npm start");
+print("Data transaksi (player, match, dst.) kosong. Berikutnya: npm start");

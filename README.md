@@ -19,7 +19,7 @@ Saat pick, pemain juga memilih **battle spell** dan **emblem** (koleksi `spell` 
 ```bash
 npm install            # pasang express dan driver mongodb
 cp .env.example .env   # lalu sesuaikan isinya bila perlu (Windows: copy .env.example .env)
-npm run seed           # buat koleksi, validator, index, view, dan data (bisa diulang dari nol)
+npm run seed           # buat koleksi, validator, index, view, dan data master (bisa diulang dari nol)
 npm start              # buka http://localhost:3000
 ```
 
@@ -28,6 +28,17 @@ Untuk mencoba query dan bukti index tanpa aplikasi:
 ```bash
 npm run queries        # menjalankan db/draft_pick_queries.js
 ```
+
+Untuk **mengosongkan data log** (pemain, tim, match, langkah draft, statistik, kepemilikan skin) pada database
+yang sudah terisi, tanpa menyentuh data master dan tanpa seed ulang:
+
+```bash
+npm run bersihkan      # menjalankan db/bersihkan_log.js
+```
+
+Data master yang dipertahankan: `server`, `role`, `hero`, `hero_role`, `hero_skin`, `spell`, `emblem`, `draft_format`.
+Koleksi, validator, index, dan view tetap utuh. `npm run seed` sendiri sudah menghasilkan database yang bersih
+seperti ini (data transaksi kosong).
 
 Database lama perlu di-seed ulang (`npm run seed`) karena skema berubah: ada koleksi `spell` dan `emblem`,
 field `id_spell` dan `id_emblem` di `draft_action`, serta `harga_bp` dan `harga_diamond` menjadi opsional.
@@ -54,7 +65,8 @@ Semua perintah di atas membaca file `.env` di folder proyek, tanpa flag tambahan
 .env.example               contoh konfigurasi (salin menjadi .env)
 scripts/mongosh.js         pembungkus: memuat .env lalu menjalankan mongosh
 server/loadEnv.js          pemuat .env tanpa dependensi
-db/draft_pick_mongo.js     skema, validator $jsonSchema, unique index, view, seed
+db/draft_pick_mongo.js     skema, validator $jsonSchema, unique index, view, seed data master
+db/bersihkan_log.js        mengosongkan data transaksi, data master tetap
 db/draft_pick_queries.js   contoh CRUD, operator, aggregation C1-C10, view, explain(), cekReferensi(), lakukanAksi()
 server/server.js           endpoint Express (master, match, draft, riwayat, statistik)
 server/draftService.js     logika draft: langkah berikutnya, undo, tutup match
@@ -65,12 +77,14 @@ public/                    antarmuka (HTML + Bootstrap + JavaScript biasa)
 
 | Koleksi | Isi |
 | --- | --- |
-| `hero`, `role`, `hero_role` | 133 hero Mobile Legends, 6 role, dan role Utama/Sekunder tiap hero |
-| `hero_skin`, `punya_skin` | Skin hero dan kepemilikan skin pemain |
-| `spell` | 12 battle spell: cooldown, level unlock, dan deskripsi efek |
-| `emblem` | 7 set emblem (Common, Tank, Assassin, Mage, Fighter, Support, Marksman) beserta atribut dasar |
-| `server`, `player`, `player_backup`, `player_hero_stat` | Server, pemain, dan statistik pemain per hero |
-| `draft_format`, `match`, `team`, `draft_action` | Format, match, tim, dan tiap langkah ban/pick |
+| `hero`, `role`, `hero_role` | (master) 133 hero Mobile Legends, 6 role, dan role Utama/Sekunder tiap hero |
+| `hero_skin` (master), `punya_skin` (log) | Skin hero dan kepemilikan skin pemain |
+| `spell` (master) | 12 battle spell: cooldown, level unlock, dan deskripsi efek |
+| `emblem` (master) | 7 set emblem (Common, Tank, Assassin, Mage, Fighter, Support, Marksman) beserta atribut dasar |
+| `server` (master); `player`, `player_backup`, `player_hero_stat` (log) | Server, pemain, dan statistik pemain per hero |
+| `draft_format` (master); `match`, `team`, `draft_action` (log) | Format, match, tim, dan tiap langkah ban/pick |
+
+Koleksi **master** diisi oleh `npm run seed`. Koleksi **log** (transaksi) dimulai kosong dan terisi dari pemakaian aplikasi.
 
 ## Sumber data
 
@@ -86,7 +100,7 @@ otomatis. Data diambil dari sumber lain yang bisa dibaca:
   Infernal Blaze Valir, King of Hell Franco). Daftar skin lengkap tidak tersedia dari sumber yang bisa dibaca;
   tambahkan lewat `POST /api/master/hero_skin`.
 - **Harga hero (BP) dan harga skin (diamond)**: tidak diisi karena sumber saling bertentangan. Field ini opsional.
-- Nama pemain, nama tim, dan match contoh adalah data buatan sendiri. Hero Collie (hero ke-134) belum
+- Hero Collie (hero ke-134) belum
   dimasukkan karena belum rilis di server utama pada sumber yang dipakai.
 
 ## Format pertandingan bawaan (data contoh, bisa diubah)
@@ -127,5 +141,8 @@ emblem, dan format.
 
 - Skrip database dan logika backend sudah diuji dengan penguji tiruan, **belum dengan MongoDB sungguhan**.
   Jalankan `npm run seed` dan `npm run queries` lebih dulu dan perhatikan galat apa pun.
-- Statistik win rate dan MMR berasal dari `player_hero_stat`. Seed memakai angka contoh, dan statistik
-  bertambah saat match ditutup dengan pemenang dicatat.
+- Statistik win rate dan MMR berasal dari `player_hero_stat`. Koleksi ini kosong pada awalnya dan terisi
+  saat match ditutup dengan pemenang dicatat.
+- Setelah seed atau `npm run bersihkan`, koleksi `player` kosong. Setup match butuh lima pemain per sisi, dan
+  saat ini belum ada endpoint atau form untuk menambah pemain lewat aplikasi, jadi pemain harus dimasukkan
+  langsung ke koleksi `player` (mis. lewat mongosh) agar match bisa dibuat.
